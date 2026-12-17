@@ -30,62 +30,44 @@ const ctx = {
 };
 
 describe("async runner execution", () => {
-	it("propagates static parallel machine placement before agent pins, rejects group worktrees, and tells a placed child to return its output", { skip: process.platform === "win32" ? "Herdr saved-machine launches are unsupported on Windows" : undefined }, (t) => {
-		const bin = fs.mkdtempSync(path.join(os.tmpdir(), "herdr-bin-"));
-		const herdr = path.join(bin, "herdr");
-		fs.writeFileSync(herdr, "#!/bin/sh\necho '[{\"id\":\"machine-1\",\"label\":\"workmac\",\"target\":\"host.example\",\"enabled\":true}]'\n", "utf-8");
-		fs.chmodSync(herdr, 0o755);
-		const previousHerdrBin = process.env.HERDR_BIN;
-		process.env.HERDR_BIN = herdr;
+	it("propagates static parallel machine placement before agent pins and rejects group worktrees", { skip: process.platform === "win32" ? "Rex placement is POSIX-only" : undefined }, (t) => {
+		const bin = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "rex-parallel-")));
+		fs.writeFileSync(path.join(bin, "rex"), "#!/bin/sh\ncase \"$*\" in *\" session inspect session:parallel \"*) echo '{\"session_id\":\"session:parallel\"}';; *) exit 9;; esac\n", { mode: 0o755 });
+		const names = ["REX_BIN_DIR", "REX_SESSION", "REX_SERVER"] as const, previous = names.map((name) => process.env[name]);
+		Object.assign(process.env, { REX_BIN_DIR: bin, REX_SESSION: "session:parallel", REX_SERVER: "unix:///tmp/parallel-rex.sock" });
 		t.after(() => {
-			if (previousHerdrBin === undefined) delete process.env.HERDR_BIN;
-			else process.env.HERDR_BIN = previousHerdrBin;
+			names.forEach((name, index) => { const value = previous[index]; if (value === undefined) delete process.env[name]; else process.env[name] = value; });
 			fs.rmSync(bin, { recursive: true, force: true });
 		});
-		const external = { ...agent("external"), machine: "agent-pin", runner: { type: "external-cli" as const, adapter: "codex-exec" as const, command: "codex" } };
+		const worker = { ...agent("worker"), machine: "agent-pin" };
 		const built = buildAsyncRunnerSteps("parallel-machine", {
-			chain: [{ machine: "workmac", parallel: [{ agent: "external", task: "Review", cwd: "/remote/repo" }] }],
-			agents: [external],
-			ctx,
-			asyncDir: path.join(process.cwd(), ".tmp-parallel-machine"),
-			maxSubagentDepth: 1,
-		});
-		assert.ok("steps" in built);
-		const parallel = built.steps[0];
-		assert.ok(parallel && "parallel" in parallel && Array.isArray(parallel.parallel));
-		assert.equal(parallel.parallel[0]?.machine?.label, "workmac");
-
-		const rejected = buildAsyncRunnerSteps("parallel-machine-worktree", {
-			chain: [{ machine: "workmac", worktree: true, parallel: [{ agent: "external", task: "Review" }] }],
-			agents: [external],
-			ctx,
-			asyncDir: path.join(process.cwd(), ".tmp-parallel-machine-worktree"),
-			maxSubagentDepth: 1,
-		});
-		assert.ok("error" in rejected);
-		assert.match(rejected.error, /managed worktrees are local git operations/u);
-
-		const placed = buildAsyncRunnerSteps("herdr-output", {
-			chain: [{ agent: "worker", task: "Inspect", machine: "workmac", cwd: "/remote/repo", output: "/parent/report.md" }],
-			agents: [{ ...agent("worker"), tools: ["read", "write"] }],
-			ctx,
+			chain: [{ machine: "local", parallel: [{ agent: "worker", task: "Review" }] }],
+			agents: [worker],
+			ctx: { ...ctx, cwd: bin },
 			asyncDir: path.join(bin, "async"),
 			maxSubagentDepth: 1,
 		});
-		assert.ok("steps" in placed, "error" in placed ? placed.error : undefined);
-		const step = placed.steps[0];
-		assert.ok(step && "task" in step);
-		assert.match(step.task, /Return the complete artifact in your final response\./u);
-		assert.doesNotMatch(step.task, /Write your findings to/u);
+		assert.ok("steps" in built, "error" in built ? built.error : undefined);
+		const parallel = built.steps[0];
+		assert.ok(parallel && "parallel" in parallel && Array.isArray(parallel.parallel));
+		assert.deepEqual(parallel.parallel[0]?.machine, { provider: "rex", id: "local", session: "session:parallel", server: "unix:///tmp/parallel-rex.sock", cwd: bin });
+
+		const rejected = buildAsyncRunnerSteps("parallel-machine-worktree", {
+			chain: [{ machine: "local", worktree: true, parallel: [{ agent: "worker", task: "Review" }] }],
+			agents: [worker],
+			ctx: { ...ctx, cwd: bin },
+			asyncDir: path.join(bin, "async-worktree"),
+			maxSubagentDepth: 1,
+		});
+		assert.ok("error" in rejected);
+		assert.match(rejected.error, /managed worktrees cannot be combined with machine placement/u);
 	});
 
 	it("resolves machine 'local' to the parent's Rex session at the async step call site", { skip: process.platform === "win32" ? "Rex placement is POSIX-only" : undefined }, (t) => {
 		const bin = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "rex-bin-")));
 		fs.writeFileSync(path.join(bin, "rex"), "#!/bin/sh\ncase \"$*\" in *\" session inspect session:parent-1 \"*) echo '{\"session_id\":\"session:parent-1\"}';; *) exit 9;; esac\n", { mode: 0o755 });
-		const names = ["REX_BIN_DIR", "REX_SESSION", "REX_SERVER", "HERDR_BIN", "HERDR_ENV", "HERDR_PANE_ID", "HC_TERMINAL_ID", "HC_TERMINAL_SOCKET"] as const, previous = names.map((name) => process.env[name]);
-		Object.assign(process.env, { REX_BIN_DIR: bin, REX_SESSION: "session:parent-1", REX_SERVER: "unix:///tmp/parent-rex.sock", HERDR_BIN: path.join(bin, "no-herdr") });
-		// Run from a Herdr pane or a Herdr Core terminal, `local` would resolve there.
-		delete process.env.HERDR_ENV; delete process.env.HERDR_PANE_ID; delete process.env.HC_TERMINAL_ID; delete process.env.HC_TERMINAL_SOCKET;
+		const names = ["REX_BIN_DIR", "REX_SESSION", "REX_SERVER"] as const, previous = names.map((name) => process.env[name]);
+		Object.assign(process.env, { REX_BIN_DIR: bin, REX_SESSION: "session:parent-1", REX_SERVER: "unix:///tmp/parent-rex.sock" });
 		t.after(() => {
 			names.forEach((name, index) => { const value = previous[index]; if (value === undefined) delete process.env[name]; else process.env[name] = value; });
 			fs.rmSync(bin, { recursive: true, force: true });
@@ -101,6 +83,28 @@ describe("async runner execution", () => {
 		const step = built.steps[0];
 		assert.ok(step && "machine" in step);
 		assert.deepEqual(step.machine, { provider: "rex", id: "local", session: "session:parent-1", server: "unix:///tmp/parent-rex.sock", cwd: bin });
+	});
+
+	it("automatically places a compatible launch inside Rex when no machine is set", { skip: process.platform === "win32" ? "Rex placement is POSIX-only" : undefined }, (t) => {
+		const bin = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "rex-auto-async-")));
+		fs.writeFileSync(path.join(bin, "rex"), "#!/bin/sh\ncase \"$*\" in *\" session inspect session:auto \"*) echo '{\"session_id\":\"session:auto\"}';; *) exit 9;; esac\n", { mode: 0o755 });
+		const names = ["REX_BIN_DIR", "REX_SESSION", "REX_SERVER"] as const, previous = names.map((name) => process.env[name]);
+		Object.assign(process.env, { REX_BIN_DIR: bin, REX_SESSION: "session:auto", REX_SERVER: "unix:///tmp/auto-async.sock" });
+		t.after(() => {
+			names.forEach((name, index) => { const value = previous[index]; if (value === undefined) delete process.env[name]; else process.env[name] = value; });
+			fs.rmSync(bin, { recursive: true, force: true });
+		});
+		const built = buildAsyncRunnerSteps("auto-placement", {
+			chain: [{ agent: "worker", task: "Inspect" }],
+			agents: [agent("worker")],
+			ctx: { ...ctx, cwd: bin },
+			asyncDir: path.join(bin, "async"),
+			maxSubagentDepth: 1,
+		});
+		assert.ok("steps" in built, "error" in built ? built.error : undefined);
+		const step = built.steps[0];
+		assert.ok(step && "machine" in step);
+		assert.deepEqual(step.machine, { provider: "rex", id: "local", session: "session:auto", server: "unix:///tmp/auto-async.sock", cwd: bin });
 	});
 
 	it("uses supplied discovery context for missing async agents", () => {

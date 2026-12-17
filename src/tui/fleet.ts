@@ -2,7 +2,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import type { AgentToolResult } from "@earendil-works/pi-agent-core";
 import { getMarkdownTheme, type ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { matchesKey, truncateToWidth, visibleWidth, wrapTextWithAnsi, type Component, type Focusable, type MarkdownTheme, type TuiMouseEvent, type TuiMouseEventResult } from "@earendil-works/pi-tui";
+import { hyperlink, matchesKey, truncateToWidth, visibleWidth, wrapTextWithAnsi, type Component, type Focusable, type MarkdownTheme, type TuiMouseEvent, type TuiMouseEventResult } from "@earendil-works/pi-tui";
 import { fleetContains, fleetLayout, type FleetLayout } from "./fleet-layout.ts";
 import { FleetViewport } from "./fleet-viewport.ts";
 import { snapshotExternalRuns, type ExternalRun } from "../api/external-runs.ts";
@@ -92,7 +92,7 @@ export type FleetItem = (
 	| { key: string; kind: "foreground-recent"; runId: string; index: number; agent: string; state: ForegroundResumeChild["status"]; updatedAt: number; run: ForegroundResumeRun; child: ForegroundResumeChild }
 	| { key: string; kind: "async"; runId: string; index?: number; agent: string; state: string; updatedAt: number; run: AsyncRunSummary; step?: AsyncStep; task?: string }
 	| { key: string; kind: "external"; runId: string; agent: string; state: ExternalRun["state"]; updatedAt: number; run: ExternalRun }
-) & { description?: string };
+) & { description?: string; rexLink?: string };
 
 export interface FleetSnapshot {
 	items: FleetItem[];
@@ -143,6 +143,7 @@ function trackedJobSummary(job: AsyncJobState): AsyncRunSummary {
 		turnCount: job.turnCount,
 		toolCount: job.toolCount,
 		steering: job.steering,
+		...(job.rexLink ? { rexLink: job.rexLink } : {}),
 		mode: job.mode ?? "single",
 		...(job.context ? { context: job.context } : {}),
 		...(job.cwd ? { cwd: job.cwd } : {}),
@@ -174,7 +175,7 @@ function trackedJobSummary(job: AsyncJobState): AsyncRunSummary {
 function asyncItems(run: AsyncRunSummary, description?: string): FleetItem[] {
 	const updatedAt = run.lastUpdate ?? run.endedAt ?? run.startedAt;
 	if (run.steps.length === 0 || run.mode === "workflow") {
-		return [{ key: `async:${run.id}`, kind: "async", runId: run.id, agent: run.mode, state: run.state, updatedAt, run, ...(description ? { description } : {}) }];
+		return [{ key: `async:${run.id}`, kind: "async", runId: run.id, agent: run.mode, state: run.state, updatedAt, run, ...(run.rexLink ? { rexLink: run.rexLink } : {}), ...(description ? { description } : {}) }];
 	}
 	return run.steps.map((step) => {
 		const task = stepTaskSummary(step, step.agent);
@@ -188,6 +189,7 @@ function asyncItems(run: AsyncRunSummary, description?: string): FleetItem[] {
 			updatedAt: step.lastActivityAt ?? updatedAt,
 			run,
 			step,
+			...(step.rexLink ?? run.rexLink ? { rexLink: step.rexLink ?? run.rexLink } : {}),
 			...(task ? { task } : {}),
 			...(description ? { description } : {}),
 		};
@@ -245,6 +247,7 @@ export function collectFleetSnapshot(
 					updatedAt: child.updatedAt,
 					control,
 					activeChild: child,
+					...(child.rexLink ? { rexLink: child.rexLink } : {}),
 					...(child.description ? { description: child.description } : {}),
 				});
 			}
@@ -259,6 +262,7 @@ export function collectFleetSnapshot(
 			state: "running",
 			updatedAt: control.updatedAt,
 			control,
+			...(control.rexLink ? { rexLink: control.rexLink } : {}),
 			...(control.description ? { description: control.description } : {}),
 		});
 	}
@@ -1299,7 +1303,8 @@ export class SubagentFleetComponent implements Component, Focusable {
 			// A child's task tells rows of one run apart; the run id stays in the detail header.
 			const task = item.kind === "async" ? item.task : undefined;
 			const name = task && item.kind === "async" && item.step ? item.step.agent : item.agent;
-			const agent = index === this.selected ? this.theme.bold(name) : name;
+			const styled = index === this.selected ? this.theme.bold(name) : name;
+			const agent = item.rexLink ? hyperlink(styled, item.rexLink) : styled;
 			const identity = task ?? item.runId.slice(0, 8);
 			const left = `${marker} ${statusGlyph(item, this.theme)} ${agent}${context} ${this.theme.fg("dim", `· ${identity}`)}`;
 			return rightAligned(left, this.theme.fg("dim", item.state), layout.roster.width);

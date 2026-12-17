@@ -55,7 +55,7 @@ describe("formatShellCommand on POSIX shells", () => {
 	});
 
 	it("executes an equals-sign path through the shell wrapper", { skip: process.platform === "win32" }, () => {
-		const root = fs.mkdtempSync(path.join(os.tmpdir(), "pi herdr shell="));
+		const root = fs.mkdtempSync(path.join(os.tmpdir(), "pi inspector shell="));
 		try {
 			const executable = path.join(root, "tool=' value");
 			fs.writeFileSync(executable, "#!/bin/sh\nprintf '%s' \"$1\"\n", "utf-8");

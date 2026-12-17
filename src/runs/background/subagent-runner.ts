@@ -49,7 +49,6 @@ import {
 	type SteeringTargetStatus,
 	type SubagentChildStatusEvent,
 	type WorkflowLaneMetadata,
-	type HerdrMachineReference,
 	type RunnerLauncher,
 	DEFAULT_MAX_OUTPUT,
 	type MaxOutputConfig,
@@ -153,9 +152,7 @@ import { resolveClaudeCodeLaunch } from "../shared/claude-code-adapter.ts";
 import { resolveCodexExecLaunch } from "../shared/codex-exec-adapter.ts";
 import { resolveCursorAgentLaunch } from "../shared/cursor-agent-adapter.ts";
 import { resolveExternalCliRunnerStatus } from "../shared/external-cli-contract.ts";
-import { formatHerdrMachineHint, prepareHerdrMachineExternalCliRun } from "../shared/herdr-machine.ts";
 import { editsLocalDisk } from "../shared/rex-machine.ts";
-import { HerdrExternalNeedsAttentionError, createHerdrExternalAdapter, prepareInternalHerdrExternalAdapter, type HerdrExternalAdapterId, type HerdrExternalResult } from "../shared/herdr-external-adapters.ts";
 import { runExternalJob } from "../shared/external-job-runner.ts";
 import { createOrcaProgressTab, type OrcaProgressTab } from "../shared/orca-progress-tabs.ts";
 import type { ResolvedSubagentCapabilityCeiling } from "../shared/capability-ceiling.ts";
@@ -272,6 +269,7 @@ interface StepResult {
 	intercomTarget?: string;
 	model?: string;
 	nativeMachine?: import("../../shared/types.ts").SingleResult["nativeMachine"];
+	rexLink?: string;
 	thinking?: string;
 	requestedModel?: string;
 	contextOverflow?: boolean;
@@ -700,6 +698,7 @@ interface SingleStepContext {
 	capabilityCeiling?: ResolvedSubagentCapabilityCeiling;
 	runFanoutBudget?: RunFanoutBudgetDescriptor;
 	onAttemptStart?: (attempt: { model?: string; thinking?: string; contextLimit?: number }) => void;
+	onRexPaneLink?: (link: string) => void;
 	onChildEvent?: (event: ChildEvent) => void;
 	onExternalProcess?: (process: ExternalProcessStatus) => void;
 	prepareExternalActivity?: (cwd: string, signal: AbortSignal) => Promise<void>;
@@ -711,26 +710,6 @@ interface SingleStepContext {
 	/** Existing run-owned budget configuration; cost allowance is not settled by the live token ledger. */
 	usageBudget?: UsageBudgetConfig;
 	orcaProgressTab?: OrcaProgressTab;
-}
-
-/** Machine runs: a one-line hint for predictable remote failures, and a note that writer changes live on the machine. */
-function decorateHerdrMachineResult<T extends { output: string; exitCode: number | null; error?: string; externalProcess: { stderrPath: string } }>(result: T, machine: HerdrMachineReference, adapter: string | undefined): T {
-	let stderrTail = "";
-	try {
-		const stderr = fs.readFileSync(result.externalProcess.stderrPath, "utf-8");
-		stderrTail = stderr.slice(-4096);
-	} catch { /* stderr log is best-effort evidence. */ }
-	const hint = result.exitCode === 0 ? undefined : formatHerdrMachineHint(machine, `${result.error ?? ""}\n${stderrTail}\nexit code ${result.exitCode}`);
-	const error = hint ? `${result.error ?? `Remote command exited with code ${result.exitCode}.`}\n${hint}` : result.error;
-	const note = result.exitCode === 0 && adapter?.endsWith("-writer") ? `Changes made by this run live on ${machine.label ?? machine.id} at ${machine.cwd}; the local checkout is unchanged.` : undefined;
-	const output = note ? (result.output.trim() ? `${result.output.trimEnd()}\n\n${note}` : note) : result.output;
-	return { ...result, output, ...(error !== undefined ? { error } : {}) };
-}
-
-export async function settleHerdrExternalRunnerError(error: unknown, adapter: HerdrExternalAdapterId, evidence: Parameters<ReturnType<typeof createHerdrExternalAdapter>["normalize"]>[0], retain: () => Promise<void>): Promise<HerdrExternalResult> {
-	await retain();
-	if (!(error instanceof HerdrExternalNeedsAttentionError)) throw error;
-	return createHerdrExternalAdapter(adapter).normalize(evidence, error.message);
 }
 
 export async function runSingleStepInner(
@@ -923,47 +902,8 @@ export async function runSingleStepInner(
 			const message = stopped ? ctx.stopMessage ?? SUBAGENT_STOPPED_MESSAGE : ctx.timeoutMessage ?? SUBAGENT_TIMED_OUT_MESSAGE;
 			return omitUndefinedProperties({ agent: step.agent, context: step.context, output: message, error: message, exitCode: 1, stopped: stopped || undefined, timedOut: stopped ? undefined : true });
 		}
-		if (step.machine) {
-			if (step.machine.provider !== "herdr") throw new Error("Rex supports native Pi children only.");
-			if (!("target" in step.machine)) throw new Error("Machine 'local' runs native Pi children only.");
-			const runner = resolveExternalCliRunnerStatus({ ...step.runner, machine: step.machine });
-			const outputSnapshot = captureSingleOutputSnapshot(step.outputPath);
-			const placedRunId = `${ctx.id}-${ctx.flatIndex}`;
-			const session = await prepareInternalHerdrExternalAdapter({ adapter: step.runner.adapter as HerdrExternalAdapterId, machine: step.machine, runId: placedRunId }, {});
-			let timedOut = false, stopped = false, retain = false;
-			const evidenceInput = { runId: placedRunId, requestId: `prompt-${ctx.flatIndex}`, task: buildExternalCliPrompt(step.systemPrompt ?? "", task), cwd: externalCwd, nativeSessionId: session.launch.nativeSessionId };
-			let resolveInterruption!: (value: "timeout" | "stop") => void, rejectInterruption!: (error: unknown) => void;
-			const interruption = new Promise<"timeout" | "stop">((resolve, reject) => { resolveInterruption = resolve; rejectInterruption = reject; });
-			ctx.registerTimeout?.(() => { timedOut = true; retain = true; resolveInterruption("timeout"); });
-			ctx.registerStop?.(() => { stopped = true; void session.abort().then(() => resolveInterruption("stop"), rejectInterruption); });
-			try {
-				let settled: HerdrExternalResult;
-				try {
-					const raced = await Promise.race([session.promptAndSettle(evidenceInput).then((value) => ({ kind: "settled" as const, value })), interruption.then((kind) => ({ kind }))]);
-					if (raced.kind === "settled") settled = raced.value;
-					else if (raced.kind === "timeout") settled = createHerdrExternalAdapter(step.runner.adapter as HerdrExternalAdapterId).normalize(evidenceInput, "Placed external run timed out; truthful pane retained for inspection.");
-					else return { agent: step.agent, context: step.context, output: "Placed external run stopped.", outputState: "present", exitCode: 1, stopped: true, runner, execution: { status: "stopped", success: false, exitCode: 1, stopped: true } };
-				} catch (error) {
-					retain = true;
-					settled = await settleHerdrExternalRunnerError(error, step.runner.adapter as HerdrExternalAdapterId, evidenceInput, () => session.retain());
-				}
-				const output = settled.output;
-				try { fs.writeFileSync(ctx.outputFile, output, "utf-8"); } catch { /* Observability output is best-effort. */ }
-				const resolvedOutput = step.outputPath ? resolveSingleOutput(step.outputPath, output, outputSnapshot, step.outputClaimPath) : { fullOutput: output };
-				const outputReference = resolvedOutput.savedPath ? formatSavedOutputReference(resolvedOutput.savedPath, resolvedOutput.fullOutput) : undefined;
-				const finalizedOutput = finalizeSingleOutput(omitUndefinedProperties({ fullOutput: resolvedOutput.fullOutput, outputPath: step.outputPath, outputMode: step.outputMode, exitCode: 1, preserveSavedOutput: true, savedPath: resolvedOutput.savedPath, outputReference, saveError: resolvedOutput.saveError }));
-				const artifactErrors = artifactPaths && ctx.artifactConfig?.enabled !== false ? persistStepArtifacts({ artifactPaths, artifactConfig: ctx.artifactConfig, output: formatOutputArtifactContent(omitUndefinedProperties({ output: resolvedOutput.fullOutput, metadataPath: ctx.artifactConfig?.includeMetadata === false ? undefined : artifactPaths.metadataPath })), metadata: { runId: ctx.id, parentSessionId: step.parentSessionId, agent: step.agent, task: PROMPT_REDACTED, runner, placement: session.owner.identity, settlement: settled.settlement, outcome: settled.outcome, timestamp: Date.now() } }) : {};
-				return omitUndefinedProperties({ agent: step.agent, ...(childSessionName ? { sessionName: childSessionName } : {}), context: step.context, output: finalizedOutput.displayOutput, outputState: output.trim() ? "present" : "absent", exitCode: 1, error: isSettlementFatalOutputError(resolvedOutput, step.outputMode) ? resolvedOutput.saveError : undefined, timedOut, stopped, artifactPaths, outputSaveError: [resolvedOutput.saveError, artifactErrors.outputSaveError].filter(Boolean).join("\n") || undefined, metadataSaveError: artifactErrors.metadataSaveError, runner, execution: { status: "partial", success: false, exitCode: 1 } });
-			} catch (error) {
-				// Any post-allocation uncertainty retains the pane; only explicit stop
-				// and successful exact settlement are destructive.
-				retain = true;
-				throw error;
-			} finally {
-				ctx.registerTimeout?.(undefined); ctx.registerStop?.(undefined);
-				if (retain) await session.retain(); else await session.dispose();
-			}
-		}
+		if (step.machine) throw new Error("Machine placement supports native Pi children only.");
+
 		const adapterLaunch = step.runner.adapter === "codex-exec" || step.runner.adapter === "codex-exec-writer"
 			? resolveCodexExecLaunch({ adapter: step.runner.adapter, command: step.runner.command, asyncDir: path.dirname(ctx.outputFile), stepIndex: ctx.flatIndex })
 			: step.runner.adapter === "claude-code" || step.runner.adapter === "claude-code-writer"
@@ -971,7 +911,7 @@ export async function runSingleStepInner(
 				: step.runner.adapter === "cursor-agent" || step.runner.adapter === "cursor-agent-writer"
 					? resolveCursorAgentLaunch({ adapter: step.runner.adapter, command: step.runner.command, cwd: externalCwd, asyncDir: path.dirname(ctx.outputFile), stepIndex: ctx.flatIndex })
 				: undefined;
-		const runner = resolveExternalCliRunnerStatus({ ...step.runner, ...(adapterLaunch ? { args: adapterLaunch.args } : {}), ...(step.machine ? { machine: step.machine } : {}) });
+		const runner = resolveExternalCliRunnerStatus({ ...step.runner, ...(adapterLaunch ? { args: adapterLaunch.args } : {}) });
 		const outputSnapshot = captureSingleOutputSnapshot(step.outputPath);
 		const onExternalOutput = (chunk: Buffer): void => {
 			if (chunk.length > 0) ctx.onExternalStreamActivity?.();
@@ -998,10 +938,9 @@ export async function runSingleStepInner(
 			onStdout: onExternalOutput,
 			onStderr: onExternalOutput,
 		});
-		const preparedExternal = prepareHerdrMachineExternalCliRun(externalInput, step.machine ? { machine: step.machine, ...(step.machineEnv ? { env: step.machineEnv } : {}) } : undefined, { localCwd: ctx.cwd });
-		const ran = await runExternalCli(preparedExternal.input);
-		const externalProcess = preparedExternal.decorateProcess(ran.externalProcess);
-		const external = step.machine ? decorateHerdrMachineResult(ran, step.machine, step.runner.adapter) : ran;
+		const ran = await runExternalCli(externalInput);
+		const externalProcess = ran.externalProcess;
+		const external = ran;
 		const settled = settleExternalOutput(external, outputSnapshot, { runner, externalProcess });
 		return omitUndefinedProperties({
 			agent: step.agent,
@@ -1546,6 +1485,7 @@ export async function runSingleStepInner(
 		intercomTarget: ctx.childIntercomTarget,
 		model: finalResult?.model,
 		nativeMachine: finalResult?.nativeMachine,
+		rexLink: finalResult?.rexLink,
 		thinking: resolveEffectiveThinking(finalResult?.model, step.thinking),
 		requestedModel: step.requestedModel,
 		contextOverflow: contextOverflow || undefined,
@@ -1591,9 +1531,9 @@ type RunnerStatusStep = NonNullable<AsyncStatus["steps"]>[number] & {
 	description?: string;
 };
 
-function externalRunnerStatus(runner: SubagentStep["runner"], machine: SubagentStep["machine"]): ExternalCliRunnerStatus | ExternalJobRunnerStatus | undefined {
+function externalRunnerStatus(runner: SubagentStep["runner"], _machine: SubagentStep["machine"]): ExternalCliRunnerStatus | ExternalJobRunnerStatus | undefined {
 	if (runner?.type === "external-cli") {
-		return resolveExternalCliRunnerStatus(machine?.provider === "herdr" && "target" in machine ? { ...runner, machine } : runner);
+		return resolveExternalCliRunnerStatus(runner);
 	}
 	if (runner?.type === "external-job") {
 		return {
@@ -1806,7 +1746,6 @@ function partialExecutionWithUsefulMutation(result: SingleStepResult): boolean {
 	if (result.execution?.status !== "partial") return false;
 	// Pane-native external results are deliberately partial from bounded terminal
 	// evidence alone; Pi mutation-based partials retain their existing behavior.
-	if (result.runner?.type === "external-cli" && result.runner.machine) return true;
 	const fileMutation = result.effects?.fileMutation;
 	return fileMutation?.attempted === true || Boolean(fileMutation?.evidence?.changedFiles.length);
 }
@@ -3068,6 +3007,15 @@ export async function runSubagent(
 		statusPayload.lastUpdate = now;
 		writeStatusPayload();
 	};
+	const updateStepRexLink = (flatIndex: number, link: string): void => {
+		const step = statusPayload.steps[flatIndex];
+		if (!step || step.rexLink === link) return;
+		step.rexLink = link;
+		if (statusPayload.mode === "single" || statusPayload.steps.length === 1) statusPayload.rexLink = link;
+		statusPayload.lastUpdate = Date.now();
+		writeStatusPayload();
+	};
+
 	// Keyed by step, so a step that ends mid-ask never leaves the run timers paused.
 	const pauseRunTimers = (flatIndex: number): void => {
 		timeoutTimer?.pause(String(flatIndex));
@@ -3094,6 +3042,8 @@ export async function runSubagent(
 		if (singleResult.toolBudget) statusPayload.toolBudget = singleResult.toolBudget;
 		if (singleResult.toolBudgetBlocked) statusPayload.toolBudgetBlocked = true;
 		setOptionalProperty(step, "sessionName", singleResult.sessionName);
+		setOptionalProperty(step, "rexLink", singleResult.rexLink);
+		if (singleResult.rexLink) statusPayload.rexLink = singleResult.rexLink;
 		// Keep the model the child was observed running on; a host extension can switch it
 		// after launch, and singleResult.model only names the launch candidate.
 		setOptionalProperty(step, "model", step.model ?? singleResult.model);
@@ -4687,6 +4637,7 @@ export async function runSubagent(
 				stopMessage,
 				toolTimeoutMs: seqStep.toolTimeoutMs ?? config.toolTimeoutMs,
 				onAttemptStart: (attempt) => updateStepModel(flatIndex, attempt.model, attempt.thinking, attempt.contextLimit),
+			onRexPaneLink: (link) => updateStepRexLink(flatIndex, link),
 				onChildEvent: (event) => updateStepFromChildEvent(flatIndex, event),
 				onExternalProcess: (process) => updateExternalProcess(flatIndex, process),
 				prepareExternalActivity: (externalCwd, signal) => prepareExternalActivity(flatIndex, externalCwd, signal),

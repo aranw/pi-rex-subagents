@@ -11,8 +11,25 @@ Upstream is MIT licensed; see [LICENSE](LICENSE).
 ## Purpose
 
 - Track upstream `main`, so unreleased fixes are available immediately.
-- Remove upstream integrations this fork does not use (starting with Herdr).
+- Remove upstream integrations this fork does not use (Herdr placement, the
+  Herdr inspector/status bridge, Herdr Core placement, and Herdr project panes).
 - Provide tighter Rex integration for Pi sessions.
+
+## Fork changes
+
+- Herdr integration has been removed. Machine placement is Rex-only.
+- When Pi runs inside Rex, compatible native Pi subagents open in new background
+  Rex tabs in the parent's session automatically. Launches that use features
+  the pane bridge cannot represent (external runners, worktrees, fork context,
+  Fast, permissions, tool budgets, structured output, MCP direct tools,
+  extension paths/bindings, nested delegation, launchers) keep their normal
+  in-process/background path.
+- Agent names in subagent tool results, the compact Fleet status widget, and
+  the Fleet inspector are OSC 8 links to the child's Rex pane
+  (`rex://session/<session>?window_id=<window>&block_id=<block>`), so
+  control-clicking a name in Rex opens that pane.
+- Explicit `machine: "local"` and user-settings Rex hosts (`rex.ssh`) continue
+  to place native Pi children in Rex panes.
 
 ## Install
 

@@ -1,9 +1,9 @@
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { type EditorComponent, isKeyRelease, Key, matchesKey, truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
+import { hyperlink, type EditorComponent, isKeyRelease, Key, matchesKey, truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
 import { snapshotExternalRuns } from "../api/external-runs.ts";
 import { formatModelThinking } from "../shared/formatters.ts";
 import { formatToolUseStat } from "../shared/run-facts.ts";
-import type { AsyncJobState, AsyncJobStep, FleetViewPlacement, HerdrProjectPaneSnapshot, HostStepState, HostStepVerdict, NestedRunSummary, NestedStepSummary, SubagentState } from "../shared/types.ts";
+import type { AsyncJobState, AsyncJobStep, FleetViewPlacement, HostStepState, HostStepVerdict, NestedRunSummary, NestedStepSummary, SubagentState } from "../shared/types.ts";
 import { projectAsyncWorkflowRows, workflowChildOwners, workflowOwnerRunId, type AsyncStatusWorkflowRow } from "../runs/shared/async-status-projection.ts";
 import { contextModeLabel } from "../runs/shared/context-mode.ts";
 import { formatWorkflowJsonPreview } from "../workflows/scripted-workflow.ts";
@@ -61,6 +61,7 @@ type FleetStatusEntry = {
 	workflowWrapper?: boolean;
 	agent: string;
 	displayLabel?: string;
+	rexLink?: string;
 	modelThinking?: string;
 	description?: string;
 	/** The child's task summary shown on its row, from the same source as the async status card. */
@@ -70,7 +71,6 @@ type FleetStatusEntry = {
 	window?: number;
 	state: string;
 	external?: true;
-	projectPane?: HerdrProjectPaneSnapshot;
 	nestedChildren?: NestedRunSummary[];
 	workflowRows?: AsyncStatusWorkflowRow[];
 	workflowChecklist?: WorkflowChecklistProjection;
@@ -351,31 +351,6 @@ function activeLeafAgentCount(entries: FleetStatusEntry[]): number {
 	return entries.filter((entry) => !entry.workflowWrapper && !entry.surface).length;
 }
 
-function projectPaneNeedsAttention(pane: HerdrProjectPaneSnapshot): boolean {
-	return ["attention", "blocked", "paused", "failed", "error"].some((status) => pane.agentStatus.includes(status))
-		|| pane.summary?.includes("⚠") === true;
-}
-
-function projectName(projectRoot: string): string {
-	return projectRoot.split(/[\\/]/).filter(Boolean).at(-1) ?? projectRoot;
-}
-
-function projectPaneEntries(state: SubagentState): FleetStatusEntry[] {
-	return [...(state.herdrProjectPanes?.values() ?? [])]
-		.filter((pane) => pane.state === "open")
-		.sort((left, right) => left.openedAt.localeCompare(right.openedAt) || left.projectRoot.localeCompare(right.projectRoot))
-		.map((pane) => ({
-			key: `project-pane:${pane.projectRoot}`,
-			surface: "project-pane" as const,
-			agent: `${projectName(pane.projectRoot)} · ${pane.paneId}`,
-			description: pane.summary,
-			startedAt: Date.parse(pane.openedAt) || pane.refreshedAt,
-			tokens: 0,
-			state: pane.agentStatus || "unknown",
-			projectPane: pane,
-		}));
-}
-
 export function collectFleetStatusEntries(state: SubagentState): FleetStatusEntry[] {
 	const now = Date.now();
 	const entries: FleetStatusEntry[] = [];
@@ -412,6 +387,7 @@ export function collectFleetStatusEntries(state: SubagentState): FleetStatusEntr
 					key: `foreground-active:${control.runId}:${child.index}`,
 					...(linkedParentKey ? { parentKey: linkedParentKey } : {}),
 					agent: child.agent,
+					...(child.rexLink ? { rexLink: child.rexLink } : {}),
 					...(modelThinking ? { modelThinking } : {}),
 					description: foregroundDescription(control, child.description),
 					...(task ? { task } : {}),
@@ -430,6 +406,7 @@ export function collectFleetStatusEntries(state: SubagentState): FleetStatusEntr
 			key: `foreground-active:${control.runId}:${control.currentIndex ?? 0}`,
 			...(linkedParentKey ? { parentKey: linkedParentKey } : {}),
 			agent: control.currentAgent ?? control.mode,
+			...(control.rexLink ? { rexLink: control.rexLink } : {}),
 			...(modelThinking ? { modelThinking } : {}),
 			description: foregroundDescription(control, control.description),
 			...(task ? { task } : {}),
@@ -485,6 +462,7 @@ export function collectFleetStatusEntries(state: SubagentState): FleetStatusEntr
 				key: `async:${job.asyncId}`,
 				...(linkedParentKey ? { parentKey: linkedParentKey } : {}),
 				agent: job.mode ?? "subagent",
+				...(job.rexLink ? { rexLink: job.rexLink } : {}),
 				description: job.description,
 				startedAt,
 				tokens: job.totalTokens?.total ?? 0,
@@ -505,6 +483,7 @@ export function collectFleetStatusEntries(state: SubagentState): FleetStatusEntr
 				key: `async:${job.asyncId}:${index}`,
 				...(linkedParentKey ? { parentKey: linkedParentKey } : {}),
 				agent: step.agent,
+				...(step.rexLink ?? job.rexLink ? { rexLink: step.rexLink ?? job.rexLink } : {}),
 				...(step.label ? { displayLabel: `${step.label} (${step.agent})` } : {}),
 				...(modelThinking ? { modelThinking } : {}),
 				description: step.description ?? job.description,
@@ -543,7 +522,6 @@ export function collectFleetStatusEntries(state: SubagentState): FleetStatusEntr
 		}
 	}
 
-	entries.push(...projectPaneEntries(state));
 	return entries.sort((left, right) => left.startedAt - right.startedAt || left.key.localeCompare(right.key));
 }
 
@@ -804,7 +782,6 @@ export class SubagentFleetStatus {
 		if (!this.active) {
 			this.clearWorkflowCoverage();
 			const workEntries = this.entries.filter((entry) => !entry.surface);
-			const projectEntries = this.entries.filter((entry) => entry.surface === "project-pane");
 			// Workflow totals can overlap child usage and omit live lanes. Do not
 			// present either wrapper totals or an active-only sum as workflow spend.
 			const hasWorkflow = workEntries.some((entry) => entry.workflowWrapper);
@@ -820,9 +797,7 @@ export class SubagentFleetStatus {
 			const activeEntries = activeLeafAgentCount(workEntries);
 			const noun = workEntries.some((entry) => entry.external) ? "job" : "agent";
 			const agents = activeEntries > 0 ? `${activeEntries} active ${noun}${activeEntries === 1 ? "" : "s"}` : "";
-			const paneAttention = projectEntries.filter((entry) => entry.projectPane && projectPaneNeedsAttention(entry.projectPane)).length;
-			const panes = projectEntries.length > 0 ? `${projectEntries.length} pane${projectEntries.length === 1 ? "" : "s"}${paneAttention ? ` (${paneAttention} ⚠)` : ""}` : "";
-			const label = [agents, asyncRuns, panes].filter(Boolean).join(" · ");
+			const label = [agents, asyncRuns].filter(Boolean).join(" · ");
 			const nativeUsage = formatFleetTokens(tokens, window, nativeEntries.length);
 			const usage = hasWorkflow
 				? nativeEntries.length > 0 ? `standalone: ${nativeUsage} · workflow usage on child rows` : "usage on child rows"
@@ -880,24 +855,14 @@ export class SubagentFleetStatus {
 			}
 			this.onWorkflowCoverageChange(this.ui, coverage);
 		}
-		this.renderProjectPaneSection(lines, selectedIndex, width, theme, rosterIndexByKey);
 		return lines;
-	}
-
-	private renderProjectPaneSection(lines: string[], selectedIndex: number, width: number, theme: Theme, rosterIndexByKey: ReadonlyMap<string, number>): void {
-		const entries = this.entries.filter((entry) => entry.surface === "project-pane");
-		if (!entries.length) return;
-		lines.push("", truncateToWidth(`  ${theme.fg("dim", "project panes")}`, width));
-		for (const entry of entries) {
-			const rosterIndex = rosterIndexByKey.get(entry.key) ?? 0;
-			lines.push(this.renderEntry(rosterIndex, selectedIndex, entry, width, theme));
-		}
 	}
 
 
 	private renderEntry(rosterIndex: number, selectedIndex: number, entry: FleetStatusEntry, width: number, theme: Theme, branch?: string, unclipped = false): string {
 		const label = entry.displayLabel ?? entry.agent;
-		const agent = entry.modelThinking ? `${label} (${entry.modelThinking})` : label;
+		const agentText = entry.modelThinking ? `${label} (${entry.modelThinking})` : label;
+		const agent = entry.rexLink ? hyperlink(agentText, entry.rexLink) : agentText;
 		const prefix = branch ? `    ${branch}` : " ";
 		const checklist = entry.workflowWrapper && entry.workflowChecklist
 			? ` · checklist ${formatWorkflowChecklistSummary(entry.workflowChecklist)}${entry.workflowChecklist.bottleneck ? ` · bottleneck ${formatWorkflowChecklistBottleneck(entry.workflowChecklist.bottleneck, { toolStat: formatToolUseStat })}` : ""}`
@@ -906,9 +871,7 @@ export class SubagentFleetStatus {
 		const task = entry.task && !unclipped ? ` · ${entry.task}` : "";
 		const left = `${prefix} ${this.bullet(rosterIndex, selectedIndex, theme)} ${theme.fg(fleetAgentIdentityColor(entry.agent), agent)} · ${entry.state}${checklist}${task}`;
 		const elapsed = Date.now() - entry.startedAt;
-		const rightText = entry.projectPane
-			? `${entry.projectPane.summary ?? "—"} · ${formatFleetElapsed(Date.now() - entry.projectPane.refreshedAt)} ago`
-				: entry.external ? formatFleetElapsed(elapsed) : `${formatFleetElapsed(elapsed)} · ${entry.workflowWrapper ? "usage on child rows" : formatFleetTokens(entry.tokens, entry.window)}`;
+		const rightText = entry.external ? formatFleetElapsed(elapsed) : `${formatFleetElapsed(elapsed)} · ${entry.workflowWrapper ? "usage on child rows" : formatFleetTokens(entry.tokens, entry.window)}`;
 		const right = theme.fg("dim", rightText);
 		if (unclipped) return `${left} ${right}`;
 		return rightAlign(left, right, width);
@@ -1081,7 +1044,7 @@ export class SubagentFleetStatus {
 						row.overflow,
 					]),
 				]
-				: [entry.key, entry.state, entry.external, entry.surface, entry.tokens, entry.projectPane?.refreshedAt, entry.projectPane?.summary]),
+				: [entry.key, entry.state, entry.external, entry.surface, entry.tokens, entry.rexLink]),
 		});
 	}
 

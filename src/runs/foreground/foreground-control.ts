@@ -20,6 +20,7 @@ interface BeginForegroundChildInput {
 function copyProgress(target: ForegroundChildControl, progress: AgentProgress | undefined): void {
 	if (!progress) return;
 	target.sessionName = progress.sessionName;
+	target.rexLink = progress.rexLink;
 	target.currentActivityState = progress.activityState;
 	target.lastActivityAt = progress.lastActivityAt;
 	target.progressText = progress.progressText;
@@ -40,6 +41,7 @@ function copyProgress(target: ForegroundChildControl, progress: AgentProgress | 
 function syncCurrentChild(control: ForegroundRunControl, child: ForegroundChildControl): void {
 	control.currentAgent = child.agent;
 	control.sessionName = child.sessionName;
+	control.rexLink = child.rexLink;
 	control.currentIndex = child.index;
 	control.description = child.description;
 	control.currentActivityState = child.currentActivityState;
@@ -66,6 +68,7 @@ function syncCurrentChild(control: ForegroundRunControl, child: ForegroundChildC
 function clearCurrentChild(control: ForegroundRunControl): void {
 	control.currentAgent = undefined;
 	control.sessionName = undefined;
+	control.rexLink = undefined;
 	control.currentIndex = undefined;
 	control.currentActivityState = undefined;
 	control.lastActivityAt = undefined;

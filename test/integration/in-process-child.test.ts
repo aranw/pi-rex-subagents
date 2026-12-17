@@ -102,9 +102,9 @@ describe("in-process foreground child", () => {
 	});
 
 	it("projects authoritative native-machine Git evidence into the public foreground result", async () => {
-		mockPi.onCall({ output: "done" }); const base = childSessionFactory(); const wrapped: ChildSessionFactory = { async create(input) { const child = await base.create(input); Object.defineProperty(child, "machineEvidence", { value: { provider: "herdr", machineId: "remote-machine", initial: { head: "aaa", dirty: false }, final: { head: "bbb", dirty: true } } }); return child; }, dispose: () => base.dispose() };
+		mockPi.onCall({ output: "done" }); const base = childSessionFactory(); const wrapped: ChildSessionFactory = { async create(input) { const child = await base.create(input); Object.defineProperty(child, "machineEvidence", { value: { provider: "rex", machineId: "remote-machine", initial: { head: "aaa", dirty: false }, final: { head: "bbb", dirty: true } } }); return child; }, dispose: () => base.dispose() };
 		const result = await runSync(tempDir, makeAgentConfigs(["echo"]), "echo", "Task", { runId: "native-git-evidence", childSessionFactory: wrapped });
-		assert.deepEqual(result.nativeMachine, { provider: "herdr", machineId: "remote-machine", initialGit: { head: "aaa", dirty: false }, finalGit: { head: "bbb", dirty: true } });
+		assert.deepEqual(result.nativeMachine, { provider: "rex", machineId: "remote-machine", initialGit: { head: "aaa", dirty: false }, finalGit: { head: "bbb", dirty: true } });
 	});
 
 	it("counts this disk's Git changes only for a machine 'local' child", async () => {
@@ -112,7 +112,7 @@ describe("in-process foreground child", () => {
 		const git = (...args: string[]) => assert.equal(spawnSync("git", ["-c", "user.email=t@example.com", "-c", "user.name=t", ...args], { cwd: repo }).status, 0);
 		fs.writeFileSync(file, "input\n"); git("init", "-q"); git("add", "."); git("commit", "-qm", "init");
 		// The remote paths match the local repo, as when both Macs keep code at the same home path; only 'local' may count its changes.
-		const machines: Record<string, PlacementMachineReference> = { local: { provider: "rex", id: "local", session: "session:s", cwd: repo }, rexSsh: { provider: "rex", id: "workmac", target: "100.82.67.118", cwd: repo }, herdr: { provider: "herdr", id: "h1", target: "100.82.67.118", cwd: repo } };
+		const machines: Record<string, PlacementMachineReference> = { local: { provider: "rex", id: "local", session: "session:s", cwd: repo }, rexSsh: { provider: "rex", id: "workmac", target: "100.82.67.118", cwd: repo } };
 		const changed: Record<string, string[] | undefined> = {};
 		for (const [name, machine] of Object.entries(machines)) {
 			fs.writeFileSync(file, "input\n");
@@ -121,7 +121,7 @@ describe("in-process foreground child", () => {
 			const result = await runSync(repo, makeAgentConfigs(["echo"]), "echo", "Task", { runId: `git-evidence-${name}`, timeoutMs: 500, machine, childSessionFactory: wrapped });
 			changed[name] = result.timeoutRecovery?.changedFiles;
 		}
-		assert.deepEqual(changed, { local: ["input.md"], rexSsh: [], herdr: [] });
+		assert.deepEqual(changed, { local: ["input.md"], rexSsh: [] });
 	});
 
 	it("adds the fanout hook and nested route only for fanout-authorized children", async () => {

@@ -6,7 +6,6 @@ export const AUTHORITY_ACTIONS = [
 	"stopRun",
 	"steerRun",
 	"inspectorOpen",
-	"projectOpen",
 ] as const;
 
 export type AuthorityAction = typeof AUTHORITY_ACTIONS[number];
@@ -21,7 +20,6 @@ const DEFAULT_AUTHORITY_POLICY: Record<AuthorityAction, AuthorityDecision> = {
 	stopRun: "auto",
 	steerRun: "auto",
 	inspectorOpen: "auto",
-	projectOpen: "confirm",
 };
 
 export function resolveAuthorityDecision(input: {
@@ -41,7 +39,6 @@ const MANAGEMENT_ACTION_AUTHORITY: Readonly<Record<string, AuthorityAction>> = {
 	"command.yield": "steerRun",
 	"schedule.create": "scheduleCreate",
 	"inspector.open": "inspectorOpen",
-	"project.open": "projectOpen",
 };
 
 export function authorityConfirmTitle(action: string, targets?: readonly string[]): string {

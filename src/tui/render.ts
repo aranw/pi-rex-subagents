@@ -2,7 +2,7 @@ import * as path from "node:path";
 import { createHash } from "node:crypto";
 import type { AgentToolResult } from "@earendil-works/pi-agent-core";
 import { getMarkdownTheme, keyText, type ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { Container, Markdown, Spacer, Text, visibleWidth, type Component } from "@earendil-works/pi-tui";
+import { Container, Markdown, Spacer, Text, hyperlink, visibleWidth, type Component } from "@earendil-works/pi-tui";
 import { unresolvedChildWatchdogBlockers } from "../watchdog/child-status.ts";
 import {
 	type AgentProgress,
@@ -118,7 +118,6 @@ const CALL_ROW_FIELDS: Record<string, (args: Record<string, unknown>) => Array<s
 	subagent_refine: (args) => [text(args.agent)],
 	subagent_watchdog: (args) => [text(args.model) ?? text(args.scope)],
 	subagent_inspector: (args) => [shortId(args.id)],
-	subagent_project: (args) => [text(args.cwd)],
 	subagent_spawn_budget: (args) => [typeof args.additional === "number" ? `+${args.additional}` : undefined],
 	subagent_child_command: (args) => [shortId(args.id)],
 	subagent_dismiss: (args) => [shortIds(args.ids)],
@@ -154,9 +153,10 @@ function getTermWidth(): number {
 
 const segmenter = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 const ansiStylePattern = /\x1b\[[0-9;]*m/y;
+const osc8Pattern = /\x1b\]8;[^;]*;[^\x07\x1b]*(?:\x07|\x1b\\)/y;
 
 /**
- * Truncate a line to maxWidth, preserving ANSI styling through the ellipsis.
+ * Truncate a line to maxWidth, preserving ANSI styling and OSC 8 hyperlinks through the ellipsis.
  * 
  * pi-tui's truncateToWidth adds \x1b[0m before ellipsis which resets all styling,
  * causing background color bleed in the TUI. This implementation tracks active
@@ -172,6 +172,7 @@ export function truncLine(text: string, maxWidth: number): string {
 	let result = "";
 	let currentWidth = 0;
 	let activeStyles: string[] = [];
+	let openHyperlinkTerminator: string | undefined;
 	let i = 0;
 
 	while (i < text.length) {
@@ -180,18 +181,29 @@ export function truncLine(text: string, maxWidth: number): string {
 		if (ansiMatch) {
 			const code = ansiMatch[0];
 			result += code;
-
-			if (code === "\x1b[0m" || code === "\x1b[m") {
-				activeStyles = [];
-			} else {
-				activeStyles.push(code);
-			}
+			if (code === "\x1b[0m" || code === "\x1b[m") activeStyles = [];
+			else activeStyles.push(code);
 			i += code.length;
 			continue;
 		}
 
-		let end = text.indexOf("\x1b[", i);
-		if (end === i) end = text.indexOf("\x1b[", i + 2);
+		osc8Pattern.lastIndex = i;
+		const oscMatch = osc8Pattern.exec(text);
+		if (oscMatch) {
+			const sequence = oscMatch[0];
+			result += sequence;
+			const terminator = sequence.endsWith("\x07") ? "\x07" : "\x1b\\";
+			if (sequence.slice(4, sequence.indexOf(";", 4)) === "" && sequence.slice(sequence.indexOf(";", 4) + 1, sequence.length - terminator.length) === "") {
+				openHyperlinkTerminator = undefined;
+			} else {
+				openHyperlinkTerminator = terminator;
+			}
+			i += sequence.length;
+			continue;
+		}
+
+		let end = text.indexOf("\x1b", i);
+		if (end === i) end = i + 1;
 		if (end === -1) end = text.length;
 		const textPortion = text.slice(i, end);
 		for (const seg of segmenter.segment(textPortion)) {
@@ -199,7 +211,8 @@ export function truncLine(text: string, maxWidth: number): string {
 			const graphemeWidth = grapheme === "\x1b" ? 0 : visibleWidth(grapheme);
 
 			if (currentWidth + graphemeWidth > targetWidth) {
-				return result + activeStyles.join("") + "…";
+				const closeLink = openHyperlinkTerminator ? `\x1b]8;;${openHyperlinkTerminator}` : "";
+				return result + closeLink + activeStyles.join("") + "…";
 			}
 
 			result += grapheme;
@@ -208,7 +221,8 @@ export function truncLine(text: string, maxWidth: number): string {
 		i = end;
 	}
 
-	return result + activeStyles.join("") + "…";
+	const closeLink = openHyperlinkTerminator ? `\x1b]8;;${openHyperlinkTerminator}` : "";
+	return result + closeLink + activeStyles.join("") + "…";
 }
 
 function wrapPlainText(text: string, maxWidth: number): string[] {
@@ -973,6 +987,15 @@ function buildLiveStatusLine(progress: Pick<AgentProgress, "activityState" | "la
 
 function themeBold(theme: Theme, text: string): string {
 	return ((theme as { bold?: (value: string) => string }).bold?.(text)) ?? text;
+}
+
+/** Wrap visible text in an OSC 8 hyperlink when a link is available. */
+function linkedText(text: string, link: string | undefined): string {
+	return link ? hyperlink(text, link) : text;
+}
+
+function jobRexLink(job: { rexLink?: string; steps?: ReadonlyArray<{ rexLink?: string }> }): string | undefined {
+	return job.rexLink ?? job.steps?.find((step) => step.rexLink)?.rexLink;
 }
 
 function statJoin(theme: Theme, parts: string[]): string {
@@ -2639,9 +2662,10 @@ function foregroundStyleWidgetStepLines(
 	const rowStats = stats ? ` ${theme.fg("dim", "·")} ${stats}` : "";
 	const shownLabel = fitRowLabel(rowLabel, rowStart, `${rowContext}${rowState}${rowStats}`, width);
 	// The model badge is dropped first when the row would not fit, so a long model name never hides the state.
-	const withModel = `${rowStart}${themeBold(theme, shownLabel)}${rowContext}${modelDisplay}${rowState}${rowStats}`;
+	const stepLink = step.rexLink ?? jobRexLink(job);
+	const withModel = `${rowStart}${linkedText(themeBold(theme, shownLabel), stepLink)}${rowContext}${modelDisplay}${rowState}${rowStats}`;
 	const lines = [modelDisplay && visibleWidth(withModel) > width
-		? `${rowStart}${themeBold(theme, shownLabel)}${rowContext}${rowState}${rowStats}`
+		? `${rowStart}${linkedText(themeBold(theme, shownLabel), stepLink)}${rowContext}${rowState}${rowStats}`
 		: withModel];
 	const lane = projectAsyncLane(job, step, options?.sessionCwd);
 	if (lane && options?.laneSummary === false) {
@@ -2785,7 +2809,7 @@ function buildSingleWidgetLines(job: AsyncJobState, theme: Theme, width: number,
 	const childRowStatesModel = !collapseDetails && isSingleChildAsyncJob(job);
 	const summary = fitOptionalSegment(
 		width,
-		`${widgetStatusGlyph(job, theme, frame)} ${themeBold(theme, mode)}${contextModeBadge(theme, job.context)}`,
+		`${widgetStatusGlyph(job, theme, frame)} ${linkedText(themeBold(theme, mode), jobRexLink(job))}${contextModeBadge(theme, job.context)}`,
 		childRowStatesModel ? "" : widgetJobModelBadge(theme, projection.steps),
 		stats ? ` ${theme.fg("dim", "·")} ${stats}` : "",
 	);
@@ -2825,7 +2849,8 @@ function compactSingleWidgetLines(job: AsyncJobState, theme: Theme, width: numbe
 		const rowStats = stepStats ? ` ${theme.fg("dim", "·")} ${stepStats}` : "";
 		const shownLabel = fitRowLabel(row.rowLabel, rowStart, `${rowContext}${rowState}${rowStats}`, width);
 		const tail = `${taskSuffix}${activitySuffix}`;
-		const compose = (badge: string): string => `${rowStart}${themeBold(theme, shownLabel)}${rowContext}${badge}${rowState}${rowStats}`;
+		const rowLink = step.rexLink ?? jobRexLink(job);
+		const compose = (badge: string): string => `${rowStart}${linkedText(themeBold(theme, shownLabel), rowLink)}${rowContext}${badge}${rowState}${rowStats}`;
 		const withModel = compose(modelDisplay);
 		lines.push(`${!modelDisplay || visibleWidth(withModel) <= width ? withModel : compose("")}${tail}`);
 		const progressRow = step.status === "running" ? reportedProgressRow(step, theme, "      ", width) : undefined;
@@ -3059,7 +3084,7 @@ function progressiveJobLine(job: AsyncJobState, theme: Theme, width: number, fra
 		? [lane.next ? `next:${lane.next}` : undefined, ...lane.chips.filter((chip) => chip !== job.context).map((chip) => formatLaneChip(chip, theme))].filter(Boolean).join(" · ")
 		: "";
 	const parts = [
-		`${themeBold(theme, name)}${contextModeBadge(theme, job.context)}`,
+		`${linkedText(themeBold(theme, name), jobRexLink(job))}${contextModeBadge(theme, job.context)}`,
 		theme.fg("dim", status),
 		laneSignals ? laneSignals : "",
 		laneSummary ? theme.fg("dim", laneSummary) : "",
@@ -3402,7 +3427,8 @@ function widgetWorkflowLaneRow(run: WorkflowLaneRun, theme: Theme, frame: number
 	const intent = [row.decision, row.claims, row.expectedOutput, !row.mode && row.label ? row.label : undefined].filter((value): value is string => Boolean(value)).join(" · ");
 	// Canonical fact order: identity, context badge, model, state, then turns, tools, tokens, duration. The model
 	// badge is dropped first when it competes with the state or the stats; the trailing intent never decides it.
-	const head = `  ${marker} ${theme.bold(row.key)} ${workflowChecklistGlyph({ state: row.state, durationMs: row.durationMs, toolCount: row.toolUses, thinking: row.thinking }, theme, frame)} ${themeBold(theme, name)}${context}`;
+	const laneLink = only?.step?.rexLink ?? (child ? jobRexLink(child) : undefined);
+	const head = `  ${marker} ${theme.bold(row.key)} ${workflowChecklistGlyph({ state: row.state, durationMs: row.durationMs, toolCount: row.toolUses, thinking: row.thinking }, theme, frame)} ${linkedText(themeBold(theme, name), laneLink)}${context}`;
 	const stateTail = state ? ` ${theme.fg("dim", `· ${state}`)}` : "";
 	const statsTail = stats ? ` ${theme.fg("dim", `· ${stats}`)}` : "";
 	const intentTail = intent ? ` ${theme.fg("dim", `· ${intent}`)}` : "";
@@ -3569,7 +3595,7 @@ function materializedWidgetChildLines(job: AsyncJobState, theme: Theme, width: n
 		lines.push(`  ${last ? "└─" : "├─"} ${fitOptionalSegment(
 			// This line carries its own 5-column branch prefix; the card's tree prefix is reserved by its caller.
 			Math.max(0, width - 5),
-			`${theme.bold(identity)} ${widgetStatusGlyph(child, theme, frame)} ${themeBold(theme, widgetJobName(child))}${contextModeBadge(theme, child.context)}`,
+			`${theme.bold(identity)} ${widgetStatusGlyph(child, theme, frame)} ${linkedText(themeBold(theme, widgetJobName(child)), jobRexLink(child))}${contextModeBadge(theme, child.context)}`,
 			widgetJobModelBadge(theme, projection.steps),
 			stats ? ` ${theme.fg("dim", "·")} ${stats}` : "",
 		)}`);
@@ -3739,7 +3765,7 @@ function buildWidgetLinesWithProjection(jobs: AsyncJobState[], theme: Theme, wid
 				? compactWorkflowHeaderLine(job, theme, width)
 				: fitOptionalSegment(
 					Math.max(0, width - 4),
-					`${widgetStatusGlyph(job, theme, frame)} ${themeBold(theme, widgetJobName(job))}${contextModeBadge(theme, job.context)}`,
+					`${widgetStatusGlyph(job, theme, frame)} ${linkedText(themeBold(theme, widgetJobName(job)), jobRexLink(job))}${contextModeBadge(theme, job.context)}`,
 					widgetJobModelBadge(theme, projection.steps),
 					stats ? ` ${theme.fg("dim", "·")} ${stats}` : "",
 				),
@@ -3852,7 +3878,9 @@ function renderSingleCompact(
 	const continuationIndent = mainWindowIndent(layout, 2) + (layout.horizontalSpacing > 0 ? " " : "");
 	const modelDisplay = modelThinkingBadge(theme, r.progress?.model ?? r.model, r.progress?.thinking ?? r.thinking);
 	// Canonical fact order: identity, context badge, model, then turns, tools, tokens, duration.
-	c.addChild(new Text(truncLine(`${resultGlyph(r, output, theme, isRunning, undefined, frame)} ${theme.fg("toolTitle", theme.bold(foregroundSingleDisplayName(r)))}${contextBadge}${modelDisplay}${stats ? ` ${theme.fg("dim", "·")} ${stats}` : ""}`, width), 0, 0));
+	const singleName = foregroundSingleDisplayName(r);
+	const singleLink = r.rexLink ?? r.progress?.rexLink;
+	c.addChild(new Text(truncLine(`${resultGlyph(r, output, theme, isRunning, undefined, frame)} ${theme.fg("toolTitle", linkedText(theme.bold(singleName), singleLink))}${contextBadge}${modelDisplay}${stats ? ` ${theme.fg("dim", "·")} ${stats}` : ""}`, width), 0, 0));
 
 	if (isRunning && r.progress) {
 		const task = compactTaskText(r.task);
@@ -4123,7 +4151,8 @@ function renderMultiCompact(d: Details, theme: Theme, layout: MainWindowRenderLa
 		const rowProgressModel = rProg && "status" in rProg ? rProg : undefined;
 		const rowModelDisplay = modelThinkingBadge(theme, rowProgressModel?.model ?? r.model, r.thinking ?? rowProgressModel?.thinking);
 		const labelPrefix = stepLabel ? `${stepLabel}: ` : "";
-		const line = `${glyph} ${labelPrefix}${themeBold(theme, agentName)}${contextModeBadge(theme, r.context)}${rowModelDisplay}${stepStats ? ` ${theme.fg("dim", "·")} ${stepStats}` : ""}${pendingLabel}`;
+		const agentLink = r.rexLink ?? progressFromArray?.rexLink;
+		const line = `${glyph} ${labelPrefix}${linkedText(themeBold(theme, agentName), agentLink)}${contextModeBadge(theme, r.context)}${rowModelDisplay}${stepStats ? ` ${theme.fg("dim", "·")} ${stepStats}` : ""}${pendingLabel}`;
 		c.addChild(new Text(truncLine(`${rowIndent}${line}`, width), 0, 0));
 		if (rRunning || rPending) {
 			const task = compactTaskText(r.task, workflowLabelForResult(d, i));
@@ -4283,7 +4312,9 @@ export function renderSubagentResult(
 		const toolCallLines = getToolCallLines(r, expanded);
 		const c = new Container();
 		// Canonical fact order: identity, context badge, model, state, then the facts.
-		c.addChild(new Text(fit(`${presentation.glyph} ${theme.fg("toolTitle", theme.bold(foregroundSingleDisplayName(r)))}${contextBadge}${modelDisplay} ${theme.fg("dim", "·")} ${presentation.label}${progressInfo}`), 0, 0));
+		const expandedSingleName = foregroundSingleDisplayName(r);
+		const expandedSingleLink = r.rexLink ?? r.progress?.rexLink;
+		c.addChild(new Text(fit(`${presentation.glyph} ${theme.fg("toolTitle", linkedText(theme.bold(expandedSingleName), expandedSingleLink))}${contextBadge}${modelDisplay} ${theme.fg("dim", "·")} ${presentation.label}${progressInfo}`), 0, 0));
 		c.addChild(new Spacer(1));
 		const taskMaxLen = Math.max(20, w - 8);
 		const taskPreview = expanded || r.task.length <= taskMaxLen
@@ -4430,7 +4461,7 @@ export function renderSubagentResult(
 					const stepStatus = stepPresentation
 						? `${stepPresentation.glyph} ${stepPresentation.label}`
 						: theme.fg("dim", "◦ pending");
-					return `${stepStatus} ${displayName}${contextModeBadge(theme, result?.context)}`;
+					return `${stepStatus} ${linkedText(displayName, result?.rexLink ?? result?.progress?.rexLink)}${contextModeBadge(theme, result?.context)}`;
 				})
 				.join(theme.fg("dim", " → "))
 		: null;
@@ -4499,9 +4530,10 @@ export function renderSubagentResult(
 		const stepLabel = entry.rowLabel;
 		const contextBadge = contextModeBadge(theme, r.context);
 		const labelPrefix = stepLabel ? `${stepLabel}: ` : "";
+		const expandedAgentLink = r.rexLink ?? r.progress?.rexLink ?? progressFromArray?.rexLink;
 		const stepHeader = rRunning
-			? `${rowPresentation.glyph} ${labelPrefix}${theme.bold(theme.fg("warning", agentName))}${contextBadge}${modelDisplay} ${theme.fg("dim", "·")} ${rowPresentation.label}${stats}`
-			: `${rowPresentation.glyph} ${labelPrefix}${theme.bold(agentName)}${contextBadge}${modelDisplay} ${theme.fg("dim", "·")} ${rowPresentation.label}${stats}`;
+			? `${rowPresentation.glyph} ${labelPrefix}${linkedText(theme.bold(theme.fg("warning", agentName)), expandedAgentLink)}${contextBadge}${modelDisplay} ${theme.fg("dim", "·")} ${rowPresentation.label}${stats}`
+			: `${rowPresentation.glyph} ${labelPrefix}${linkedText(theme.bold(agentName), expandedAgentLink)}${contextBadge}${modelDisplay} ${theme.fg("dim", "·")} ${rowPresentation.label}${stats}`;
 		const toolCallLines = getToolCallLines(r, expanded);
 		c.addChild(new Text(fit(stepHeader), 0, 0));
 

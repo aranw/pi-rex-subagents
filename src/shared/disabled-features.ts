@@ -15,7 +15,7 @@ export const SUBAGENT_FEATURES = {
 		params: ["scope", "target", "thinking"],
 	},
 	panes: {
-		actions: ["inspector.open", "inspector.command", "inspector.status", "inspector.close", "project.open", "project.status", "project.close"],
+		actions: ["inspector.open", "inspector.command", "inspector.status", "inspector.close"],
 		params: ["focus"],
 	},
 	missions: {

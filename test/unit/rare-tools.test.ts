@@ -115,7 +115,6 @@ it("send the executor each rare tool op as its old action with the flat fields",
 		["subagent_refine", { refine: "refine", show: "refine.show", rollback: "refine.rollback" }, { agent: "reviewer" }],
 		["subagent_watchdog", { status: "watchdog.status", check: "watchdog.check", configure: "watchdog.configure", "recommend-model": "watchdog.recommend-model" }, { scope: "session", target: "main" }],
 		["subagent_inspector", { open: "inspector.open", command: "inspector.command", status: "inspector.status", close: "inspector.close" }, { id: "r1", index: 0 }],
-		["subagent_project", { open: "project.open", status: "project.status", close: "project.close" }, { cwd: "/repo", message: "Start here." }],
 		["subagent_child_command", { status: "command.status", yield: "command.yield", cancel: "command.cancel" }, { id: "r1", index: 0, toolCallId: "call-1" }],
 	];
 	for (const [name, actions, fields] of table) {
@@ -142,13 +141,13 @@ it("send the executor each rare tool op as its old action with the flat fields",
 it("leave out exactly the rare tools of each disabled feature", () => {
 	const names = (config: Parameters<typeof resolveDisabledFeatureSurface>[0]) => rareFronts(resolveDisabledFeatureSurface(config)).map((front) => front.name);
 	const all = names({});
-	assert.deepEqual(all, ["subagent_schedule", "subagent_mission", "subagent_lane", "subagent_worktree", "subagent_agent_edit", "subagent_refine", "subagent_watchdog", "subagent_inspector", "subagent_project", "subagent_spawn_budget", "subagent_child_command", "subagent_dismiss"]);
+	assert.deepEqual(all, ["subagent_schedule", "subagent_mission", "subagent_lane", "subagent_worktree", "subagent_agent_edit", "subagent_refine", "subagent_watchdog", "subagent_inspector", "subagent_spawn_budget", "subagent_child_command", "subagent_dismiss"]);
 	const removed: Array<[SubagentFeature, string[]]> = [
 		["missions", ["subagent_mission"]],
 		["lane-management", ["subagent_lane", "subagent_worktree"]],
 		["agent-management", ["subagent_agent_edit", "subagent_refine"]],
 		["watchdog", ["subagent_watchdog"]],
-		["panes", ["subagent_inspector", "subagent_project"]],
+		["panes", ["subagent_inspector"]],
 		["spawn-budget-grants", ["subagent_spawn_budget"]],
 		["workflow-scripts", []],
 	];

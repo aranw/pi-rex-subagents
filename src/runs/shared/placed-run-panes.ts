@@ -1,14 +1,14 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import type { PlacementMachineReference } from "../../shared/types.ts";
-import type { HerdrRunIdentity } from "./herdr-placed-run.ts";
+import type { PlacedRunIdentity } from "./placed-run.ts";
 import { placedRunJournalDir } from "./placed-run-owner.ts";
 import type { PlacementMachineAccess, PlacementPaneHost, PlacementSockets } from "./placement-host.ts";
 
 /** A pane a placed run recorded (PlacedRunOwner.journal). */
 export interface PlacedRunPaneRecord {
 	file: string;
-	identity: HerdrRunIdentity;
+	identity: PlacedRunIdentity;
 	machine: PlacementMachineReference;
 	sourceRunId: string;
 	/** The transcript the pane's Pi writes; every run that resumes it shares this file. */
@@ -28,7 +28,7 @@ function canonical(file: string): string {
 
 /** Undefined for a record this version did not write (no subagent run or machine); throws for one it cannot read. */
 function parseRecord(file: string): PlacedRunPaneRecord | undefined {
-	let raw: { version?: unknown; identity?: Partial<HerdrRunIdentity>; machine?: { provider?: unknown }; sourceRunId?: unknown; sessionFile?: unknown; state?: unknown };
+	let raw: { version?: unknown; identity?: Partial<PlacedRunIdentity>; machine?: { provider?: unknown }; sourceRunId?: unknown; sessionFile?: unknown; state?: unknown };
 	try { raw = JSON.parse(fs.readFileSync(file, "utf8")); } catch (error) {
 		throw new Error(`Cannot read placed-run journal record ${file}: ${error instanceof Error ? error.message : String(error)}`, { cause: error });
 	}
@@ -38,7 +38,7 @@ function parseRecord(file: string): PlacedRunPaneRecord | undefined {
 		|| typeof identity.runId !== "string" || typeof identity.workspaceId !== "string" || typeof identity.paneId !== "string" || typeof identity.tabId !== "string") {
 		throw new Error(`Placed-run journal record ${file} is malformed.`);
 	}
-	return { file, identity: identity as HerdrRunIdentity, machine: raw.machine as PlacementMachineReference, sourceRunId: raw.sourceRunId, ...(typeof raw.sessionFile === "string" ? { sessionFile: raw.sessionFile } : {}), state: typeof raw.state === "string" ? raw.state : "ready" };
+	return { file, identity: identity as PlacedRunIdentity, machine: raw.machine as PlacementMachineReference, sourceRunId: raw.sourceRunId, ...(typeof raw.sessionFile === "string" ? { sessionFile: raw.sessionFile } : {}), state: typeof raw.state === "string" ? raw.state : "ready" };
 }
 
 /**
@@ -59,35 +59,18 @@ export function openPlacedRunPanes(match: PlacedRunPaneMatch, journalDir = place
 type Host = PlacementPaneHost<PlacementSockets>;
 
 /**
- * The pane host that reconnects to a recorded pane the way its owner connected. Herdr and Herdr Core need only the
- * machine reference the record holds; a Rex SSH machine also needs the Rex session recorded at launch (identity.session).
- * `sshAccess` replaces the SSH transport to a Rex machine, as RexPlacedRunOwner.create's option does.
+ * The pane host that reconnects to a recorded pane the way its owner connected. A Rex SSH machine also needs the
+ * Rex session recorded at launch (identity.session). `sshAccess` replaces the SSH transport to a Rex machine, as
+ * RexPlacedRunOwner.create's option does.
  */
 async function hostFor(record: PlacedRunPaneRecord, options: { sshAccess?: PlacementMachineAccess } = {}): Promise<Host | undefined> {
-	const { machine } = record;
-	if (machine.provider === "rex") return (await import("./rex-pane-host.ts")).recordedRexPaneHost(record.identity.session, options) as unknown as Host;
-	if (machine.provider === "herdr") return (await import("./herdr-pane-host.ts")).herdrPaneHost as unknown as Host;
-	if (machine.provider === "herdr-core") return (await import("./herdr-core-host.ts")).herdrCoreHost as unknown as Host;
+	if (record.machine.provider === "rex") return (await import("./rex-pane-host.ts")).recordedRexPaneHost(record.identity.session, options) as unknown as Host;
 	return undefined;
 }
 
-const MISSING = /not[ _-]?found|unknown|no such|missing|does not exist/iu;
-
-/**
- * After a failed close, whether the host confirms the pane is gone (the user closed it). Rex's close already treats a
- * gone block as closed. Herdr: the session snapshot no longer lists the agent. Herdr Core: the terminal is no longer
- * live, or the server says it does not exist. Anything else, such as a lost connection, is not a confirmation.
- */
-export async function paneConfirmedGone(host: Host, connection: PlacementSockets, record: PlacedRunPaneRecord): Promise<boolean> {
-	try {
-		const panes = await host.panes(connection, record.identity) as { agents?: Array<{ terminal_id?: string; pane_id?: string }>; terminals?: Array<{ address?: string; state?: string } | undefined> };
-		if (record.machine.provider === "herdr" && Array.isArray(panes.agents)) return !panes.agents.some((agent) => agent.terminal_id === record.identity.terminalId || agent.pane_id === record.identity.paneId);
-		if (record.machine.provider === "herdr-core" && Array.isArray(panes.terminals)) { const terminal = panes.terminals[0]; return !terminal || terminal.address !== record.identity.terminalId || terminal.state !== "live"; }
-		return false;
-	} catch (error) {
-		const code = (error as { code?: unknown }).code;
-		return record.machine.provider !== "rex" && (MISSING.test(typeof code === "string" ? code : "") || MISSING.test(error instanceof Error ? error.message : String(error)));
-	}
+/** After a failed close, whether the host confirms the pane is gone (the user closed it). Rex's close already treats a gone block as closed. */
+export async function paneConfirmedGone(_host: Host, _connection: PlacementSockets, _record: PlacedRunPaneRecord): Promise<boolean> {
+	return false;
 }
 
 /**

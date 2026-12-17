@@ -17,7 +17,6 @@ export type SubagentToolCallName =
 	| "subagent_refine"
 	| "subagent_watchdog"
 	| "subagent_inspector"
-	| "subagent_project"
 	| "subagent_spawn_budget"
 	| "subagent_child_command"
 	| "subagent_dismiss";

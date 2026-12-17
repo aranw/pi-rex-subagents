@@ -7,7 +7,7 @@ import { discoverPlacedBridgeManifest, removePlacedRuntimeDir } from "../../src/
 import { localMachineAccess } from "../../src/runs/shared/local-machine-access.ts";
 import type { PlacementCommandResult, PlacementMachineAccess } from "../../src/runs/shared/placement-host.ts";
 
-const runtimeDir = "/tmp/pi-subagents-herdr-run_aaaa/manifest-run";
+const runtimeDir = "/tmp/pi-subagents-placed-run_aaaa/manifest-run";
 const runId = "run_aaaaaaaaaaaa";
 const manifest = { runId, socketPath: `${runtimeDir}/bridge.sock`, nativeSessionId: "native-1", packageVersion: "1.2.3", protocol: 1 };
 
@@ -38,7 +38,7 @@ describe("placed runtime directory removal", { skip: process.platform === "win32
 	it("counts a directory the child already removed as removed, and still refuses a path it does not own", () => {
 		const parent = fs.mkdtempSync(path.join(os.tmpdir(), "pi-placed-rm-"));
 		try {
-			const owned = path.join(parent, "pi-subagents-herdr-run-gone");
+			const owned = path.join(parent, "pi-subagents-placed-run-gone");
 			fs.mkdirSync(owned);
 			removePlacedRuntimeDir(localMachineAccess(), owned);
 			assert.equal(fs.existsSync(owned), false);

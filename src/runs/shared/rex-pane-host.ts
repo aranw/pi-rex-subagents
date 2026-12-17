@@ -2,12 +2,12 @@ import * as path from "node:path";
 import { Type, type StaticEncode, type TSchema } from "typebox";
 import { Compile, type Validator } from "typebox/compile";
 import type { PlacementMachineReference, RexMachineReference, RexSshMachineReference } from "../../shared/types.ts";
-import { sshMachineAccess } from "./herdr-connection.ts";
-import type { HerdrRunIdentity } from "./herdr-placed-run.ts";
+import { sshMachineAccess } from "./ssh-machine-access.ts";
+import type { PlacedRunIdentity } from "./placed-run.ts";
 import { localMachineAccess } from "./local-machine-access.ts";
 import { getPiSpawnCommand } from "./pi-spawn.ts";
 import { createPlacedRuntimeDir, hashedRuntimeDirName, PLACED_MANIFEST_READ_SCRIPT, PlacedRunOwner, removePlacedRuntimeDir } from "./placed-run-owner.ts";
-import { withHerdrPaneAllocationLock, type PlacementCommandResult, type PlacementEvidenceProof, type PlacementMachineAccess, type PlacementOwnedPane, type PlacementPaneHost, type PlacementReconnectCheck, type PlacementSockets } from "./placement-host.ts";
+import { withPlacedPaneAllocationLock, type PlacementCommandResult, type PlacementEvidenceProof, type PlacementMachineAccess, type PlacementOwnedPane, type PlacementPaneHost, type PlacementReconnectCheck, type PlacementSockets } from "./placement-host.ts";
 import { isRexLocalMachine, REX_BUNDLE_BIN, REX_CALL_TIMEOUT_MS, REX_EXIT_GONE, REX_EXIT_UNREACHABLE, REX_MAX_OUTPUT, resolveRexBinary, rexCommandEnv, rexGlobalArgs } from "./rex-machine.ts";
 
 const REX_CLOSE_POLLS = 20, REX_CLOSE_POLL_MS = 50;
@@ -22,7 +22,7 @@ const bridgeManifestPid = Compile(Type.Object({ pid: Type.Integer() }));
 
 /** Rex runtime directories go under /tmp: the bridge socket path inside a macOS TMPDIR exceeds the unix socket path limit. */
 function rexAccess(): PlacementMachineAccess { return localMachineAccess({ env: { ...rexCommandEnv(), TMPDIR: "/tmp" } }); }
-/** The same /tmp rule on the remote, whatever TMPDIR its SSH session has. Herdr Core remote machines use it too. */
+/** The same /tmp rule on the remote, whatever TMPDIR its SSH session has. */
 export function rexSshAccess(machine: Pick<RexSshMachineReference, "target">, access: PlacementMachineAccess = sshMachineAccess(machine)): PlacementMachineAccess { return { ...access, shellCommand: (script, args) => access.shellCommand(`TMPDIR=/tmp; export TMPDIR; ${script}`, args) }; }
 
 interface RexEndpoint { access: PlacementMachineAccess; bin: string; session: string; server?: string }
@@ -92,7 +92,7 @@ async function labeledSessions(endpoint: Pick<RexEndpoint, "access" | "bin">): P
  * more fail closed, also after creating one. Only launch calls this; reconnect and cleanup use the recorded session id.
  */
 async function subagentsSession(endpoint: Pick<RexEndpoint, "access" | "bin">, machine: RexSshMachineReference): Promise<string> {
-	return withHerdrPaneAllocationLock(JSON.stringify(["rex-session", machine.target, REX_SSH_SESSION_LABEL]), async () => {
+	return withPlacedPaneAllocationLock(JSON.stringify(["rex-session", machine.target, REX_SSH_SESSION_LABEL]), async () => {
 		let sessions = await labeledSessions(endpoint);
 		if (sessions.length === 0) {
 			requireRexSuccess(await runRex(endpoint, ["new", REX_SSH_SESSION_LABEL, "--json"], "new"), "new");
@@ -144,7 +144,7 @@ export async function closeOwnedRexPane(connection: RexConnection, owned: Placem
 	throw new Error(`Rex block ${owned.paneId} still exists after close; refusing to report the placed pane closed.`);
 }
 
-function reconcileRexPlacedRun(identity: HerdrRunIdentity, candidate: RexPaneCandidate, proveEvidence: () => PlacementEvidenceProof): PlacementReconnectCheck {
+function reconcileRexPlacedRun(identity: PlacedRunIdentity, candidate: RexPaneCandidate, proveEvidence: () => PlacementEvidenceProof): PlacementReconnectCheck {
 	if (!candidate.present) return { ok: false, reason: "Owned Rex block is gone." };
 	if (candidate.foregroundPid === undefined || candidate.foregroundPid !== candidate.bridgePid) return { ok: false, reason: "The owned Rex block's foreground process is not the placed Pi." };
 	const proof = proveEvidence(); if (!proof.ok) return proof;

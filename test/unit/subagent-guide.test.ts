@@ -76,13 +76,13 @@ describe("subagent guide", () => {
 	});
 
 	it("returns one section and stops before its next sibling", () => {
-		const leaf = readSubagentGuide("tool-reference/herdr-project-panes");
-		const nested = readSubagentGuide("tool-reference/subagent_stop");
+		const leaf = readSubagentGuide("tool-reference/subagent_stop");
+		const nested = readSubagentGuide("tool-reference/subagent_wait");
 
-		assert.match(leaf, /^## Herdr project panes\n/);
-		assert.doesNotMatch(leaf, /## Orca progress tabs/);
-		assert.match(nested, /^### `subagent_stop`\n/);
-		assert.doesNotMatch(nested, /### `subagent_wait`/);
+		assert.match(leaf, /^### `subagent_stop`\n/);
+		assert.doesNotMatch(leaf, /### `subagent_wait`/);
+		assert.match(nested, /^### `subagent_wait`\n/);
+		assert.doesNotMatch(nested, /### `subagent_reply`/);
 	});
 
 	it("keeps every section of every docs topic within the response limit", () => {

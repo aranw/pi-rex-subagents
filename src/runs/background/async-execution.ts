@@ -13,7 +13,7 @@ import { childCacheRetentionEnv } from "../../shared/child-cache-retention.ts";
 import { buildEffectiveSystemPrompt } from "../shared/effective-system-prompt.ts";
 import { currentCompletionOwnerId } from "../../shared/completion-owner.ts";
 import { planChildLaunch, projectChainOutputSchemas, resolveStepBehavior, suppressProgressForReadOnlyTask, type ResolvedStepBehavior } from "../shared/child-launch-plan.ts";
-import { formatHerdrMachineRunnerUnsupported, PLACED_RESTORE_UNSUPPORTED, resolveMachinePlacement } from "../shared/herdr-machine.ts";
+import { formatMachineRunnerUnsupported, PLACED_RESTORE_UNSUPPORTED, resolveAutoRexPlacement, resolveMachinePlacement } from "../shared/machine-placement.ts";
 import { REX_LOCAL_MACHINE } from "../shared/rex-machine.ts";
 import { applyThinkingSuffix, projectLaunchResolvedChildExtensions, resolvePiLaunchToolPlan } from "../shared/child-tool-plan.ts";
 import { assertClaudeCodeModelScope, isClaudeCodeAdapterId, resolveClaudeCodeOverride, type ClaudeCodeOverride } from "../shared/claude-code-adapter.ts";
@@ -1126,26 +1126,44 @@ export function buildAsyncRunnerSteps(id: string, params: AsyncRunnerStepBuildPa
 	const buildSeqStep = (s: SequentialStep, sessionFile?: string, behaviorCwd?: string, progressPrecreated = false, resolvedBehavior?: ResolvedStepBehavior, flatIndex?: number, parallelOutputNamespace?: { stepIndex: number; taskIndex?: number }, runFanoutPath?: string) => {
 		const a = agents.find((x) => x.name === s.agent)!;
 		const effectiveBehavior = resolvedBehavior ?? suppressProgressForReadOnlyTask(resolveStepBehavior(a, buildStepOverrides(s), chainSkills), s.task, originalTask);
-		const requestedMachine = s.machine ?? launchMachine ?? a.machine;
+		const explicitMachine = s.machine ?? launchMachine ?? a.machine;
 		const externalRunner = a.runner?.type === "external-cli" || a.runner?.type === "external-job";
 		const externalRunnerType = a.runner?.type;
-		const machineUnsupported = formatHerdrMachineRunnerUnsupported({ machine: requestedMachine, agentName: a.name, runnerType: a.runner?.type, adapter: a.runner?.type === "external-cli" ? a.runner.adapter : undefined, worktree: s.worktree });
+		const registeredExtensions = resolveRequiredChildExtensions(ctx.parentSessionId ?? ctx.currentSessionId ?? undefined);
+		const autoPlacement = explicitMachine === undefined
+			? resolveAutoRexPlacement({
+				cwd: runnerCwd,
+				stepCwd: s.cwd ?? params.machineCwd,
+				context: params.contextForAgent?.(s.agent),
+				worktree: s.worktree === true,
+				runnerType: a.runner?.type,
+				fast: s.fast ?? params.fast ?? a.fast,
+				hasPermissions: Boolean(ctx.permissions || a.permissions),
+				hasToolBudget: Boolean(s.toolBudget ?? params.toolBudget ?? a.toolBudget ?? params.configToolBudget),
+				hasStructuredOutput: Boolean(effectiveBehavior.outputSchema),
+				hasMcpDirectTools: Boolean(a.mcpDirectTools?.length),
+				hasExtensionPaths: Boolean(a.extensions?.length),
+				hasRequiredExtensions: Boolean(params.requiredExtensions?.length || ctx.childRuntime?.requiredExtensions?.length || registeredExtensions.length),
+				hasSubagentOnlyExtensions: Boolean(a.subagentOnlyExtensions?.length),
+				hasLauncher: Boolean(a.launcher),
+				nested: Boolean(ctx.childRuntime?.nestedRoute || ctx.childRuntime?.nestedParent || (ctx.childRuntime?.depth ?? 0) >= 1),
+			})
+			: undefined;
+		const requestedMachine = explicitMachine ?? (autoPlacement ? REX_LOCAL_MACHINE : undefined);
+		const machineUnsupported = formatMachineRunnerUnsupported({ machine: requestedMachine, agentName: a.name, runnerType: a.runner?.type, worktree: s.worktree });
 		if (machineUnsupported) throw new AsyncStartValidationError(machineUnsupported);
 		const launcherError = runnerLauncherPlacementError(a, requestedMachine);
 		if (launcherError) throw new AsyncStartValidationError(launcherError);
-		const registeredExtensions = resolveRequiredChildExtensions(ctx.parentSessionId ?? ctx.currentSessionId ?? undefined);
 		try {
 			assertRequiredChildExtensionsAdmitted([params.requiredExtensions, ctx.childRuntime?.requiredExtensions, registeredExtensions], { agent: a.name, runnerType: a.runner?.type, machine: requestedMachine });
 		} catch (error) {
 			throw new AsyncStartValidationError(error instanceof Error ? error.message : String(error));
 		}
-		let machine: PlacementMachineReference | undefined;
-		let machineEnv: Record<string, string> | undefined;
-		if (requestedMachine) {
+		let machine: PlacementMachineReference | undefined = autoPlacement?.machine;
+		if (requestedMachine && !machine) {
 			try {
-				const placement = resolveMachinePlacement({ machine: requestedMachine, cwd: runnerCwd, stepCwd: s.cwd ?? params.machineCwd, runner: { agentName: a.name, runnerType: a.runner?.type, worktree: s.worktree } });
+				const placement = resolveMachinePlacement({ machine: requestedMachine, cwd: runnerCwd, stepCwd: s.cwd ?? params.machineCwd });
 				machine = placement.machine;
-				machineEnv = placement.env;
 			} catch (error) {
 				throw new AsyncStartValidationError(error instanceof Error ? error.message : String(error));
 			}
@@ -1320,7 +1338,7 @@ export function buildAsyncRunnerSteps(id: string, params: AsyncRunnerStepBuildPa
 			...(a.runner ? { runner: a.runner } : {}),
 			...(claudeCodeOverride ? { claudeCodeOverrideArgs: claudeCodeOverride.args } : {}),
 			...(machine ? { machine } : {}),
-			...(machineEnv ? { machineEnv } : {}),
+			...(!externalRunner && machine && s.reads !== undefined ? { remoteReads: s.reads } : {}),
 			...(params.contextForAgent ? { context: params.contextForAgent(s.agent) } : {}),
 			...(agentContract ? { agentContract } : {}),
 			phase: s.phase,
@@ -1948,8 +1966,29 @@ export function executeAsyncSingle(
 		return formatAsyncStartError("single", error instanceof Error ? error.message : String(error));
 	}
 	const runnerCwd = resolveChildCwd(ctx.cwd, cwd);
-	const requestedMachine = params.machine ?? agentConfig.machine;
-	const machineUnsupported = formatHerdrMachineRunnerUnsupported({ machine: requestedMachine, agentName: agentConfig.name, runnerType: agentConfig.runner?.type, adapter: agentConfig.runner?.type === "external-cli" ? agentConfig.runner.adapter : undefined, worktree: params.worktree });
+	const explicitMachine = params.machine ?? agentConfig.machine;
+	const registeredExtensions = resolveRequiredChildExtensions(ctx.parentSessionId ?? ctx.currentSessionId ?? undefined);
+	const autoPlacement = explicitMachine === undefined
+		? resolveAutoRexPlacement({
+			cwd: runnerCwd,
+			context: params.context,
+			worktree: params.worktree === true,
+			runnerType: agentConfig.runner?.type,
+			fast: params.fast ?? agentConfig.fast,
+			hasPermissions: Boolean(ctx.permissions || agentConfig.permissions),
+			hasToolBudget: Boolean(params.toolBudget ?? agentConfig.toolBudget ?? params.configToolBudget),
+			hasStructuredOutput: Boolean(params.structuredOutputSchema ?? agentConfig.outputSchema),
+			hasMcpDirectTools: Boolean(agentConfig.mcpDirectTools?.length),
+			hasExtensionPaths: Boolean(agentConfig.extensions?.length),
+			hasExtensionBindings: params.extensionBindings !== undefined,
+			hasRequiredExtensions: Boolean(params.requiredExtensions?.length || ctx.childRuntime?.requiredExtensions?.length || registeredExtensions.length),
+			hasSubagentOnlyExtensions: Boolean(agentConfig.subagentOnlyExtensions?.length),
+			hasLauncher: Boolean(agentConfig.launcher || params.requireLauncher),
+			nested: Boolean(ctx.childRuntime?.nestedRoute || ctx.childRuntime?.nestedParent || (ctx.childRuntime?.depth ?? 0) >= 1),
+		})
+		: undefined;
+	const requestedMachine = explicitMachine ?? (autoPlacement ? REX_LOCAL_MACHINE : undefined);
+	const machineUnsupported = formatMachineRunnerUnsupported({ machine: requestedMachine, agentName: agentConfig.name, runnerType: agentConfig.runner?.type, worktree: params.worktree });
 	if (machineUnsupported) return formatAsyncStartError("single", machineUnsupported);
 	// Refuse before the runner starts; the placed launch would refuse only after the run exists. A pane on this
 	// machine ("local") restores the transcript from the session file; a pane elsewhere cannot reach it.
@@ -1963,19 +2002,16 @@ export function executeAsyncSingle(
 		// The launch records the digest it checked, not a second hash of an agent file that may have changed since.
 		agentConfig = { ...agentConfig, definitionDigest: required.definitionDigest };
 	}
-	const registeredExtensions = resolveRequiredChildExtensions(ctx.parentSessionId ?? ctx.currentSessionId ?? undefined);
 	try {
 		assertRequiredChildExtensionsAdmitted([params.requiredExtensions, ctx.childRuntime?.requiredExtensions, registeredExtensions], { agent: agentConfig.name, runnerType: agentConfig.runner?.type, machine: requestedMachine });
 	} catch (error) {
 		return formatAsyncStartError("single", error instanceof Error ? error.message : String(error));
 	}
-	let machine: PlacementMachineReference | undefined;
-	let machineEnv: Record<string, string> | undefined;
-	if (requestedMachine) {
+	let machine: PlacementMachineReference | undefined = autoPlacement?.machine;
+	if (requestedMachine && !machine) {
 		try {
-			const placement = resolveMachinePlacement({ machine: requestedMachine, cwd: runnerCwd, stepCwd: params.machineCwd, runner: { agentName: agentConfig.name, runnerType: agentConfig.runner?.type, worktree: params.worktree } });
+			const placement = resolveMachinePlacement({ machine: requestedMachine, cwd: runnerCwd, stepCwd: params.machineCwd });
 			machine = placement.machine;
-			machineEnv = placement.env;
 		} catch (error) {
 			return formatAsyncStartError("single", error instanceof Error ? error.message : String(error));
 		}
@@ -2281,8 +2317,7 @@ export function executeAsyncSingle(
 						...(singleClaudeCodeOverride ? { claudeCodeOverrideArgs: singleClaudeCodeOverride.args } : {}),
 						...(machine ? { machine } : {}),
 						...(!externalRunner && machine && params.reads !== undefined ? { remoteReads: params.reads } : {}),
-						...(machineEnv ? { machineEnv } : {}),
-						...(params.externalJobFollowUp ? { externalJobFollowUp: params.externalJobFollowUp } : {}),
+									...(params.externalJobFollowUp ? { externalJobFollowUp: params.externalJobFollowUp } : {}),
 						...(params.context ? { context: params.context } : {}),
 						cwd: machine?.cwd ?? runnerCwd,
 						requestedCwd: machine?.cwd ?? params.requestedCwd ?? runnerCwd,

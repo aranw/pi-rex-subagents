@@ -6,7 +6,7 @@ import { Type } from "typebox";
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import packageJson from "../../package.json" with { type: "json" };
-import { encodeHerdrPiFrame, HERDR_PI_MAX_ACCEPTANCE_PROMPT_BYTES, HERDR_PI_MAX_FRAME_BYTES, HERDR_PI_PROTOCOL, HERDR_PI_RUN_ENV, HERDR_PI_RUNTIME_DIR_ENV, HerdrPiFrameDecoder, validateHerdrPiRunId, type HerdrPiFrame } from "../runs/shared/herdr-pi-protocol.ts";
+import { encodePlacedPiFrame, PLACED_PI_MAX_ACCEPTANCE_PROMPT_BYTES, PLACED_PI_MAX_FRAME_BYTES, PLACED_PI_PROTOCOL, PLACED_PI_RUN_ENV, PLACED_PI_RUNTIME_DIR_ENV, PlacedPiFrameDecoder, validatePlacedPiRunId, type PlacedPiFrame } from "../runs/shared/placed-pi-protocol.ts";
 import { configuredPackageIdentities, discoverAgents, plainPackageIdentity, resolveAgentName } from "../agents/agents.ts";
 import { buildSkillInjection, resolveSkills } from "../agents/skills.ts";
 import { buildAgentMemoryInjection } from "../agents/agent-memory.ts";
@@ -37,7 +37,7 @@ function gitEvidence(cwd: string): Record<string, unknown> | undefined {
 }
 
 const TOOL_ARGS_FRAME_BUDGET = 64 * 1024;
-// A frame over HERDR_PI_MAX_FRAME_BYTES throws on write and on every journal replay, so oversized args (a whole file
+// A frame over PLACED_PI_MAX_FRAME_BYTES throws on write and on every journal replay, so oversized args (a whole file
 // for write) keep only short top-level scalars: the path, command and supervisor reason are what the parent reads.
 function boundedToolArgs(args: unknown): unknown {
 	if (!args || typeof args !== "object" || Array.isArray(args) || Buffer.byteLength(JSON.stringify(args)) <= TOOL_ARGS_FRAME_BUDGET) return args;
@@ -45,8 +45,8 @@ function boundedToolArgs(args: unknown): unknown {
 	return Buffer.byteLength(JSON.stringify(shortened)) <= TOOL_ARGS_FRAME_BUDGET ? shortened : {};
 }
 
-// Leaves room under HERDR_PI_MAX_FRAME_BYTES for the frame around the message. A read image alone can be 4.5 MB of base64.
-const MESSAGE_FRAME_BUDGET = HERDR_PI_MAX_FRAME_BYTES - 64 * 1024;
+// Leaves room under PLACED_PI_MAX_FRAME_BYTES for the frame around the message. A read image alone can be 4.5 MB of base64.
+const MESSAGE_FRAME_BUDGET = PLACED_PI_MAX_FRAME_BYTES - 64 * 1024;
 const fitsMessageBudget = (value: unknown) => Buffer.byteLength(JSON.stringify(value)) <= MESSAGE_FRAME_BUDGET;
 const omittedText = (what: string, bytes: number) => `[${what} omitted by the pi-subagents bridge: ${bytes} bytes did not fit in one bridge frame]`;
 function boundedMessage(message: AgentMessage): AgentMessage {
@@ -73,7 +73,7 @@ export function assertMachineLoadsSubagentOnlyExtensions(agentName: string, sour
 	if (missing.length) throw new Error(`Remote agent '${agentName}' lists subagentOnlyExtensions this machine does not load as packages: ${missing.join(", ")}. Install them on the machine (pi install <source>), or remove machine placement. Sources are compared only as npm:<name>[@<version>], git:<host>/<owner>/<repo>[@<ref>] or https://<host>/<owner>/<repo>.`);
 }
 
-export function resolveRemoteHerdrResources(cwd: string, resources: { agent: string; skills?: string[]; toolCeiling?: string[]; reads?: string[] | false }, remoteDefaultTools: string[] = [], projectTrusted = false): { agent: string; skills: string[]; tools: string[]; systemPrompt: string; inheritProjectContext: boolean; inheritGlobalContext: boolean; inheritSkills: boolean } {
+export function resolveRemotePlacedResources(cwd: string, resources: { agent: string; skills?: string[]; toolCeiling?: string[]; reads?: string[] | false }, remoteDefaultTools: string[] = [], projectTrusted = false): { agent: string; skills: string[]; tools: string[]; systemPrompt: string; inheritProjectContext: boolean; inheritGlobalContext: boolean; inheritSkills: boolean } {
 	if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/u.test(resources.agent) || resources.skills?.some((name) => !/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/u.test(name)) || resources.toolCeiling?.some((name) => !/^[A-Za-z0-9_-]{1,64}$/u.test(name)) || (resources.reads !== undefined && resources.reads !== false && (!Array.isArray(resources.reads) || resources.reads.some((name) => typeof name !== "string")))) throw new Error("Remote logical resource names are invalid.");
 	const agent = resolveAgentName(resources.agent, discoverAgents(cwd, "both").agents).agent;
 	if (!agent) throw new Error(`Remote agent '${resources.agent}' was not found unambiguously in ${cwd}.`);
@@ -88,15 +88,15 @@ export function resolveRemoteHerdrResources(cwd: string, resources: { agent: str
 	return { agent: agent.name, skills: names, tools, systemPrompt, inheritProjectContext: agent.inheritProjectContext, inheritGlobalContext: agent.inheritGlobalContext, inheritSkills: agent.inheritSkills };
 }
 
-export default function registerHerdrPiBridge(pi: ExtensionAPI): void {
-	const runId = validateHerdrPiRunId(process.env[HERDR_PI_RUN_ENV]);
-	const runDir = process.env[HERDR_PI_RUNTIME_DIR_ENV];
-	if (!runDir || !path.isAbsolute(runDir) || fs.lstatSync(runDir).isSymbolicLink()) throw new Error("Herdr bridge runtime directory was not authoritatively provisioned.");
+export default function registerPlacedPiBridge(pi: ExtensionAPI): void {
+	const runId = validatePlacedPiRunId(process.env[PLACED_PI_RUN_ENV]);
+	const runDir = process.env[PLACED_PI_RUNTIME_DIR_ENV];
+	if (!runDir || !path.isAbsolute(runDir) || fs.lstatSync(runDir).isSymbolicLink()) throw new Error("Placed bridge runtime directory was not authoritatively provisioned.");
 	const socketPath = path.join(runDir, "bridge.sock");
 	const manifestPath = path.join(runDir, "manifest.json");
 	// An in-process SDK session (createAgentSession without a resourceLoader) runs this factory again in the same child and may
 	// start its own session, so the factory touches no files: the first session to start claims the runtime directory for the process.
-	const claims = ((globalThis as Record<symbol, Set<string>>)[Symbol.for("pi-subagents.herdr-bridge-claims")] ??= new Set<string>());
+	const claims = ((globalThis as Record<symbol, Set<string>>)[Symbol.for("pi-subagents.placed-bridge-claims")] ??= new Set<string>());
 	let claimed = false;
 	let client: net.Socket | undefined;
 	let context: BridgeContext | undefined;
@@ -108,12 +108,12 @@ export default function registerHerdrPiBridge(pi: ExtensionAPI): void {
 	let configured = false;
 	const pending = new Map<string, PendingRequest>();
 	const supervisor = new Map<string, { reason: "need_decision" | "interview_request" | "progress_update"; resolve(answer: string): void; reject(error: Error): void }>();
-	let evidenceCursor = 0; let journalBytes = 0; const journal: HerdrPiFrame[] = [];
+	let evidenceCursor = 0; let journalBytes = 0; const journal: PlacedPiFrame[] = [];
 	const send = (frame: { type: string; [key: string]: unknown }) => {
 		// Checked before journaling: the journal replays on every reconnect, where an unencodable record would end this Pi.
-		const record = { protocol: HERDR_PI_PROTOCOL, runId, ...frame, cursor: evidenceCursor + 1 } as HerdrPiFrame; const size = Buffer.byteLength(JSON.stringify(record)); if (size >= HERDR_PI_MAX_FRAME_BYTES) throw new Error(`pi-subagents bridge frame '${frame.type}' is ${size} bytes, over the ${HERDR_PI_MAX_FRAME_BYTES}-byte limit.`); evidenceCursor++; journal.push(record); journalBytes += size; while (journal.length > 512 || journalBytes > 8 * 1024 * 1024) { const removed = journal.shift(); if (removed) journalBytes -= Buffer.byteLength(JSON.stringify(removed)); }
+		const record = { protocol: PLACED_PI_PROTOCOL, runId, ...frame, cursor: evidenceCursor + 1 } as PlacedPiFrame; const size = Buffer.byteLength(JSON.stringify(record)); if (size >= PLACED_PI_MAX_FRAME_BYTES) throw new Error(`pi-subagents bridge frame '${frame.type}' is ${size} bytes, over the ${PLACED_PI_MAX_FRAME_BYTES}-byte limit.`); evidenceCursor++; journal.push(record); journalBytes += size; while (journal.length > 512 || journalBytes > 8 * 1024 * 1024) { const removed = journal.shift(); if (removed) journalBytes -= Buffer.byteLength(JSON.stringify(removed)); }
 		if (!client || client.destroyed) return;
-		client.write(encodeHerdrPiFrame(record));
+		client.write(encodePlacedPiFrame(record));
 	};
 	const sendReady = (ctx: BridgeContext) => send({ type: "ready", packageVersion: packageJson.version, nativeSessionId, sessionFile: ctx.sessionManager?.getSessionFile?.(), cwd: process.cwd(), tools: pi.getActiveTools(), model: ctx.model?.provider && ctx.model.id ? `${ctx.model.provider}/${ctx.model.id}` : undefined, configured, activeRequestId, evidenceCursor, evidenceFloor: journal[0]?.cursor ?? evidenceCursor + 1, initialGit: gitEvidence(process.cwd()) });
 	const sessionId = (ctx: BridgeContext) => ctx.sessionManager?.getSessionId?.();
@@ -172,7 +172,7 @@ export default function registerHerdrPiBridge(pi: ExtensionAPI): void {
 			try { const stat = fs.lstatSync(candidate); if (stat.isSymbolicLink()) throw new Error(`Refusing symlink at '${candidate}'.`); fs.rmSync(candidate, { force: true }); } catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
 		}
 		server.listen(socketPath, () => { fs.chmodSync(socketPath, 0o600); });
-		fs.writeFileSync(manifestPath, JSON.stringify({ protocol: HERDR_PI_PROTOCOL, packageVersion: packageJson.version, runId, socketPath, nativeSessionId, pid: process.pid }), { mode: 0o600, flag: "wx" });
+		fs.writeFileSync(manifestPath, JSON.stringify({ protocol: PLACED_PI_PROTOCOL, packageVersion: packageJson.version, runId, socketPath, nativeSessionId, pid: process.pid }), { mode: 0o600, flag: "wx" });
 		sendReady(ctx);
 	});
 	on("message_end", (event) => {
@@ -189,10 +189,10 @@ export default function registerHerdrPiBridge(pi: ExtensionAPI): void {
 
 	const server = net.createServer((socket) => {
 		if (client && !client.destroyed) { socket.destroy(); return; }
-		client = socket; const decoder = new HerdrPiFrameDecoder(); let total = 0;
-		for (const record of journal) socket.write(encodeHerdrPiFrame(record));
+		client = socket; const decoder = new PlacedPiFrameDecoder(); let total = 0;
+		for (const record of journal) socket.write(encodePlacedPiFrame(record));
 		socket.on("data", (chunk: Buffer) => {
-			total += chunk.byteLength; if (total > HERDR_PI_MAX_FRAME_BYTES * 32) { socket.destroy(new Error("Bridge byte budget exceeded.")); return; }
+			total += chunk.byteLength; if (total > PLACED_PI_MAX_FRAME_BYTES * 32) { socket.destroy(new Error("Bridge byte budget exceeded.")); return; }
 			// The configure request a failure answers: its message then reaches the parent instead of a lost connection.
 			let configuring: string | undefined;
 			try {
@@ -207,8 +207,8 @@ export default function registerHerdrPiBridge(pi: ExtensionAPI): void {
 						const invalidReads = resources.reads !== undefined && resources.reads !== false && (!Array.isArray(resources.reads) || resources.reads.some((name) => typeof name !== "string"));
 						if (typeof resources.agent !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/u.test(resources.agent) || invalidSkills || invalidReads) throw new Error("Remote logical resource names are invalid.");
 						const acceptancePrompt = resources.acceptancePrompt;
-						if (acceptancePrompt !== undefined && (typeof acceptancePrompt !== "string" || Buffer.byteLength(acceptancePrompt) > HERDR_PI_MAX_ACCEPTANCE_PROMPT_BYTES)) throw new Error("Bridge acceptance instructions are invalid or too large.");
-						const resolved = resolveRemoteHerdrResources(process.cwd(), { agent: resources.agent, ...(resources.skills ? { skills: resources.skills as string[] } : {}), ...(resources.toolCeiling ? { toolCeiling: resources.toolCeiling as string[] } : {}), ...(resources.reads !== undefined ? { reads: resources.reads as string[] | false } : {}) }, context ? pi.getActiveTools() : [], context?.isProjectTrusted?.() ?? false); resolvedContextPolicy = resolved;
+						if (acceptancePrompt !== undefined && (typeof acceptancePrompt !== "string" || Buffer.byteLength(acceptancePrompt) > PLACED_PI_MAX_ACCEPTANCE_PROMPT_BYTES)) throw new Error("Bridge acceptance instructions are invalid or too large.");
+						const resolved = resolveRemotePlacedResources(process.cwd(), { agent: resources.agent, ...(resources.skills ? { skills: resources.skills as string[] } : {}), ...(resources.toolCeiling ? { toolCeiling: resources.toolCeiling as string[] } : {}), ...(resources.reads !== undefined ? { reads: resources.reads as string[] | false } : {}) }, context ? pi.getActiveTools() : [], context?.isProjectTrusted?.() ?? false); resolvedContextPolicy = resolved;
 						// Appended after the remote agent's own prompt, as a local child's system prompt carries it.
 						resolvedSystemPrompt = acceptancePrompt ? `${resolved.systemPrompt}\n${acceptancePrompt}` : resolved.systemPrompt;
 						// A local child gets watchdog_diff from the prompt runtime, which a placed child never loads.
@@ -229,7 +229,7 @@ export default function registerHerdrPiBridge(pi: ExtensionAPI): void {
 			} catch (error) {
 				context?.ui?.notify(`pi-subagents bridge: ${(error as Error).message}`, "error");
 				// end() flushes the frame before the socket closes; it is not journaled, so a reconnect does not replay it.
-				if (configuring !== undefined) socket.end(encodeHerdrPiFrame({ protocol: HERDR_PI_PROTOCOL, runId, type: "configure-failed", requestId: configuring, message: (error as Error).message.slice(0, 4096) }));
+				if (configuring !== undefined) socket.end(encodePlacedPiFrame({ protocol: PLACED_PI_PROTOCOL, runId, type: "configure-failed", requestId: configuring, message: (error as Error).message.slice(0, 4096) }));
 				else socket.destroy(error as Error);
 			}
 		});

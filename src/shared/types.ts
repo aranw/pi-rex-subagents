@@ -988,6 +988,8 @@ export interface AgentProgress {
 	agent: string;
 	/** Human-readable display name for the child's session, when derived at launch. */
 	sessionName?: string;
+	/** Deep link to the child's Rex pane, when it runs in one. */
+	rexLink?: string;
 	/**
 	 * The child's session file, from launch, when it has one. The file may not exist until the
 	 * child writes its first entry; a host can follow it to show the child's transcript live.
@@ -1309,6 +1311,8 @@ export interface SingleResult {
 	/** Human-readable display name for the child's own session (agent + task
 	 *  excerpt), when the launcher derived one. Display metadata only. */
 	sessionName?: string;
+	/** Deep link to the child's Rex pane, when it runs in one. */
+	rexLink?: string;
 	context?: "fresh" | "fork";
 	exitCode: number;
 	processSignal?: string | null;
@@ -1328,7 +1332,7 @@ export interface SingleResult {
 	usage: Usage;
 	model?: string;
 	/** Authoritative before/after Git evidence captured by a pane-native remote machine. */
-	nativeMachine?: { provider: PlacementMachineReference["provider"]; machineId: string; initialGit?: HerdrRemoteGitStatus; finalGit?: HerdrRemoteGitStatus };
+	nativeMachine?: { provider: PlacementMachineReference["provider"]; machineId: string; initialGit?: PlacedRemoteGitStatus; finalGit?: PlacedRemoteGitStatus };
 	/** Effective thinking level used by this foreground child, when known. */
 	thinking?: string;
 	requestedModel?: string;
@@ -1797,20 +1801,10 @@ export type AgentRunnerConfig =
 
 export type ExternalCliCapabilityNarrowing = Partial<Record<"steer" | "resume" | "structuredOutput" | "toolEvents" | "supervisor" | "forkContext" | "extensionBindings", false>>;
 
-export interface HerdrRemoteGitStatus {
+export interface PlacedRemoteGitStatus {
 	head?: string;
 	branch?: string;
 	dirty?: boolean;
-}
-
-/** A Herdr saved SSH machine resolved for one launch. `cwd` is the directory on that machine. */
-export interface HerdrMachineReference {
-	provider: "herdr";
-	id: string;
-	label?: string;
-	target: string;
-	session?: string;
-	cwd: string;
 }
 
 /** `machine: "local"`: a Rex pane in the parent's own Rex session on this machine. `session` is the Rex session id and `server` the Rex server address, both recorded in the parent at resolution time; `cwd` is the local launch directory. */
@@ -1832,42 +1826,9 @@ export interface RexSshMachineReference {
 
 export type RexMachineReference = RexLocalMachineReference | RexSshMachineReference;
 
-/** `machine: "local"` inside a Herdr pane: a tab in the parent's own Herdr session on this machine, reached over its local socket. `socket` and `session` are recorded in the parent at resolution time; `cwd` is the real local launch directory. */
-export interface HerdrLocalMachineReference {
-	provider: "herdr";
-	id: "local";
-	socket: string;
-	session?: string;
-	cwd: string;
-}
-
-export interface HerdrCoreLocalMachineReference {
-	provider: "herdr-core";
-	id: "local";
-	socket: string;
-	parentTerminal: string;
-	cwd: string;
-}
-
-/** A remote Herdr Core machine (`hc machine ls`), reached through this Pi's own core with `terminal.run { on }`. `id` is the hc machine id and `on` its name, which prefixes every terminal address there (`<on>/tN`). `target` is the machine's ssh target, used for the bridge runtime directory and socket forward. `socket` and `parentTerminal` are this Pi's own core socket and terminal. `cwd` is the directory on that machine. */
-export interface HerdrCoreRemoteMachineReference {
-	provider: "herdr-core";
-	id: string;
-	on: string;
-	target: string;
-	socket: string;
-	parentTerminal: string;
-	cwd: string;
-}
-
-export type HerdrCoreMachineReference = HerdrCoreLocalMachineReference | HerdrCoreRemoteMachineReference;
-
 /** Where a placed native Pi child runs. A reference without `target` is on this machine. */
-export type PlacementMachineReference = HerdrMachineReference | HerdrLocalMachineReference | HerdrCoreMachineReference | RexMachineReference;
+export type PlacementMachineReference = RexMachineReference;
 
-export interface ExternalCliMachineStatus extends HerdrMachineReference {
-	remoteGit?: HerdrRemoteGitStatus;
-}
 
 export interface ExternalCliCapabilities {
 	stop: true;
@@ -1883,7 +1844,6 @@ export interface ExternalCliCapabilities {
 export interface ExternalCliReceiptMetadata {
 	adapter: { id: "external-cli" | "codex-exec" | "codex-exec-writer" | "claude-code" | "claude-code-writer" | "cursor-agent" | "cursor-agent-writer" | "grok-build"; version: 1; executionMode: "one-shot-stdin" | "one-shot-prompt-file" };
 	capabilities: ExternalCliCapabilities;
-	machine?: ExternalCliMachineStatus;
 	safety?: ExternalCliProfileSafety;
 	/** Where `safety` came from. Nothing in it is measured from the launched process. */
 	safetySource?: ExternalCliSafetySource;
@@ -1904,7 +1864,7 @@ export type ExternalCliProfileSafety =
 
 export interface ExternalCliSafetySource {
 	measured: false;
-	/** The launch command, absent on a Herdr saved machine. A wrapper script here can grant more or less than the adapter profile. */
+	/** The launch command. A wrapper script here can grant more or less than the adapter profile. */
 	command?: string;
 }
 
@@ -1919,7 +1879,6 @@ export interface ExternalCliRunnerStatus {
 	capabilities: ExternalCliCapabilities;
 	unsupportedReasons: Record<Exclude<keyof ExternalCliCapabilities, "stop">, string>;
 	nonResumableReason: string;
-	machine?: HerdrMachineReference;
 }
 
 export interface ExternalJobRunnerStatus {
@@ -1971,7 +1930,6 @@ export interface ExternalProcessStatus {
 	stderrBytes?: number;
 	stdoutTruncated?: boolean;
 	stderrTruncated?: boolean;
-	machine?: ExternalCliMachineStatus;
 }
 
 export interface AsyncStatus {
@@ -1988,6 +1946,8 @@ export interface AsyncStatus {
 	sessionId?: string;
 	mode: SubagentRunMode;
 	context?: "fresh" | "fork" | "mixed";
+	/** Deep link to the run's Rex pane, when it has one. */
+	rexLink?: string;
 	/** Run whose session this resume replacement continues. */
 	revivedFrom?: string;
 	isNested?: boolean;
@@ -2055,6 +2015,8 @@ export interface AsyncStatus {
 		agent: string;
 		/** Human-readable display name for the child session, when derived at launch. */
 		sessionName?: string;
+		/** Deep link to the child's Rex pane, when it runs in one. */
+		rexLink?: string;
 		runner?: ExternalCliRunnerStatus | ExternalJobRunnerStatus;
 		externalProcess?: ExternalProcessStatus;
 		externalJob?: ExternalJobStatus;
@@ -2190,6 +2152,8 @@ export interface AsyncJobState {
 	mode?: SubagentRunMode;
 	/** Run-level context summary derived from step contexts. */
 	context?: "fresh" | "fork" | "mixed";
+	/** Deep link to the run's Rex pane, when it has one. */
+	rexLink?: string;
 	agents?: string[];
 	currentStep?: number;
 	chainStepCount?: number;
@@ -2309,6 +2273,8 @@ export interface ForegroundChildControl {
 	agent: string;
 	/** Human-readable display name for the child's session, when derived at launch. */
 	sessionName?: string;
+	/** Deep link to the child's Rex pane, when it runs in one. */
+	rexLink?: string;
 	description?: string;
 	startedAt: number;
 	updatedAt: number;
@@ -2360,6 +2326,8 @@ export interface ForegroundRunControl {
 	currentAgent?: string;
 	/** Human-readable display name for the current child session, when derived at launch. */
 	sessionName?: string;
+	/** Deep link to the current child's Rex pane, when it runs in one. */
+	rexLink?: string;
 	currentIndex?: number;
 	/** Short caller-facing task/goal shown in fleet surfaces when available. */
 	description?: string;
@@ -2456,8 +2424,6 @@ export interface SubagentState {
 	};
 	/** Current-session top-level async capacity projection. */
 	activeAsyncCapacity?: ActiveAsyncCapacitySnapshot;
-	/** Herdr project panes opened by this Pi session, keyed by project root. */
-	herdrProjectPanes?: Map<string, HerdrProjectPaneSnapshot>;
 	asyncJobs: Map<string, AsyncJobState>;
 	/** Current-session active and recent async runs for the native fleet inspector. */
 	fleetJobs?: Map<string, AsyncJobState>;
@@ -2492,23 +2458,6 @@ export interface SubagentState {
 	blockingWorkflowChildren?: Set<string>;
 }
 
-export interface HerdrProjectPaneSnapshot {
-	projectRoot: string;
-	bindingPath: string;
-	paneId: string;
-	openedAt: string;
-	lastFocusedAt?: string;
-	state: "open" | "stale";
-	agentStatus: string;
-	ownership: "verified" | "unknown" | "mismatch";
-	safeToClose: boolean;
-	refreshedAt: number;
-	summary?: string;
-	tabId?: string;
-	workspaceId?: string;
-	terminalTitle?: string;
-	staleReason?: string;
-}
 
 export type DisplayItem = 
 	| { type: "text"; text: string } 
@@ -3027,7 +2976,7 @@ export const POLL_INTERVAL_MS = 250;
 export const WIDGET_ANIMATION_INTERVAL_MS = 1000;
 export const MAX_WIDGET_JOBS = 4;
 export const DEFAULT_SUBAGENT_MAX_DEPTH = 2;
-export const SUBAGENT_ACTIONS = ["list", "get", "models", "children.list", "guide", "validate", "create", "update", "delete", "eject", "disable", "enable", "reset", "mission.create", "mission.list", "mission.show", "mission.update", "mission.resolve-decision", "mission.attach-run", "mission.close", "worktree.discard", "worktree.cleanup", "lane.status", "lane.recordMerge", "lane.recordSupersession", "refine", "refine.show", "refine.rollback", "inspector.open", "inspector.command", "inspector.status", "inspector.close", "project.open", "project.status", "project.close", "status", "debug.run", "grant-spawn-budget", "interrupt", "resume", "steer", "stop", "wait", "reply", "command.status", "command.yield", "command.cancel", "dismiss", "doctor", "watchdog.status", "watchdog.check", "watchdog.configure", "watchdog.recommend-model", "schedule.create", "schedule.list", "schedule.show", "schedule.history", "schedule.pause", "schedule.resume", "schedule.run", "schedule.run-due", "schedule.delete"] as const;
+export const SUBAGENT_ACTIONS = ["list", "get", "models", "children.list", "guide", "validate", "create", "update", "delete", "eject", "disable", "enable", "reset", "mission.create", "mission.list", "mission.show", "mission.update", "mission.resolve-decision", "mission.attach-run", "mission.close", "worktree.discard", "worktree.cleanup", "lane.status", "lane.recordMerge", "lane.recordSupersession", "refine", "refine.show", "refine.rollback", "inspector.open", "inspector.command", "inspector.status", "inspector.close", "status", "debug.run", "grant-spawn-budget", "interrupt", "resume", "steer", "stop", "wait", "reply", "command.status", "command.yield", "command.cancel", "dismiss", "doctor", "watchdog.status", "watchdog.check", "watchdog.configure", "watchdog.recommend-model", "schedule.create", "schedule.list", "schedule.show", "schedule.history", "schedule.pause", "schedule.resume", "schedule.run", "schedule.run-due", "schedule.delete"] as const;
 
 export const DEFAULT_FORK_PREAMBLE =
 	"You are a delegated subagent running from a fork of the parent session. " +

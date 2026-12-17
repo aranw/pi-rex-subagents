@@ -7,8 +7,8 @@ import { describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
 import type { ChildSessionLaunch } from "../../src/runs/shared/child-session.ts";
 import type { AssistantMessage } from "@earendil-works/pi-ai";
-import { createPlacementAwareChildSessionFactory, HerdrPiSession } from "../../src/runs/shared/herdr-placed-run.ts";
-import { resolveMachinePlacement } from "../../src/runs/shared/herdr-machine.ts";
+import { createPlacementAwareChildSessionFactory, PlacedPiSession } from "../../src/runs/shared/placed-run.ts";
+import { resolveMachinePlacement } from "../../src/runs/shared/machine-placement.ts";
 import { REX_BUNDLE_BIN, resolveRexBinary, rexCommandEnv } from "../../src/runs/shared/rex-machine.ts";
 import { closeOwnedRexPane, connectRex } from "../../src/runs/shared/rex-pane-host.ts";
 import type { RexMachineReference } from "../../src/shared/types.ts";
@@ -29,8 +29,7 @@ const log = (line: string) => process.stdout.write(`[rex-smoke] ${line}\n`);
 describe("Rex local placement against a private Rex server and a real Pi", { skip }, () => {
 	it("launches a background Pi tab, completes one bridge prompt round trip, and proves the block gone on dispose", { timeout: 180_000 }, async () => {
 		const scratch = fs.mkdtempSync("/tmp/rxs."), socket = path.join(scratch, "s.sock"), server = `unix://${socket}`, serverEnv = { ...rexCommandEnv(), HOME: realHome };
-		// HERDR_* and HC_* too: run from a Herdr pane or a Herdr Core terminal, `local` would resolve there.
-		for (const name of Object.keys(serverEnv)) if (name.startsWith("PI_") || name.startsWith("HERDR_") || name.startsWith("HC_")) delete serverEnv[name];
+		for (const name of Object.keys(serverEnv)) if (name.startsWith("PI_")) delete serverEnv[name];
 		fs.writeFileSync(path.join(scratch, "c.lua"), "");
 		const rex = (args: string[]) => spawnSync(rexBin!, ["--autostart=false", "-S", server, ...args], { encoding: "utf8", env: serverEnv, timeout: 15_000 });
 		const serverProcess = spawn(rexBin!, ["--autostart=false", "server", "run", "--listen", server, "--state-dir", path.join(scratch, "st"), "--config", path.join(scratch, "c.lua")], { env: serverEnv, stdio: "ignore", detached: true });
@@ -63,7 +62,7 @@ describe("Rex local placement against a private Rex server and a real Pi", { ski
 			const factory = createPlacementAwareChildSessionFactory({ create: async () => { throw new Error("local factory must not run for machine 'local'"); }, dispose: async () => {} });
 			const started = Date.now();
 			const child = await factory.create(launch);
-			assert.ok(child instanceof HerdrPiSession);
+			assert.ok(child instanceof PlacedPiSession);
 			const identity = child.identity;
 			log(`bridge ready+configured in ${Date.now() - started}ms: window ${identity.tabId}, block ${identity.paneId}, native session ${identity.nativeSessionId}, tools ${JSON.stringify(child.requestedTools)}, model ${child.model}`);
 			assert.equal(identity.session, session);
@@ -91,9 +90,9 @@ describe("Rex local placement against a private Rex server and a real Pi", { ski
 			assert.equal(aborted.status, 3);
 			assert.equal(fs.existsSync(identity.runtimeDir), false);
 
-			// A finished (not aborted) child keeps its tab, like a Herdr pane; only the bridge runtime directory goes.
+			// A finished (not aborted) child keeps its tab, in the parent Rex session; only the bridge runtime directory goes.
 			const finished = await factory.create({ ...launch, runtime: { ...launch.runtime, runId: "rexsmoke2" } });
-			assert.ok(finished instanceof HerdrPiSession);
+			assert.ok(finished instanceof PlacedPiSession);
 			const kept = finished.identity;
 			await finished.dispose();
 			const keptInspect = rex(["block", "inspect", "-s", session, kept.paneId]);

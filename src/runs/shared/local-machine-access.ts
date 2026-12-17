@@ -1,6 +1,6 @@
 import { spawnSync } from "node:child_process";
 import * as path from "node:path";
-import { runBoundedCommand, shellScriptCommand } from "./herdr-connection.ts";
+import { runBoundedCommand, shellScriptCommand } from "./ssh-machine-access.ts";
 import type { PlacementCommandResult, PlacementMachineAccess, PlacementSockets } from "./placement-host.ts";
 
 const DEFAULT_TIMEOUT_MS = 15_000, DEFAULT_MAX_BUFFER = 256 * 1024;

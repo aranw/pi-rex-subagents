@@ -99,6 +99,8 @@ export interface RunChildSessionInput {
 	stopMessage?: string;
 	onChildEvent?: (event: ChildEvent) => void;
 	onContextWindow?: (contextWindow: number) => void;
+	/** Called once when a placed child reveals its Rex pane deep link. */
+	onRexPaneLink?: (link: string) => void;
 	transcriptWriter?: ChildTranscriptWriter;
 	toolTimeoutMs?: number;
 	expectedModelForVerification?: string;
@@ -117,6 +119,7 @@ export interface RunChildSessionResult {
 	durationMs: number;
 	model?: string;
 	nativeMachine?: import("../../shared/types.ts").SingleResult["nativeMachine"];
+	rexLink?: string;
 	error?: string;
 	finalOutput: string;
 	outputState: SubagentOutputState;
@@ -195,6 +198,7 @@ export function runChildSession(input: RunChildSessionInput): Promise<RunChildSe
 		let currentPath: string | undefined;
 		let toolCount = 0;
 		let session: ChildSession | undefined;
+		let rexLink: string | undefined;
 		let messageBaseline: number | undefined;
 		const acceptedSteers: Array<{ request: SteerRequest; text: string }> = [];
 		let unsubscribe: (() => void) | undefined;
@@ -668,6 +672,7 @@ export function runChildSession(input: RunChildSessionInput): Promise<RunChildSe
 					durationMs: Date.now() - startedAt,
 					model,
 					nativeMachine: session?.machineEvidence ? { provider: session.machineEvidence.provider, machineId: session.machineEvidence.machineId, ...(session.machineEvidence.initial ? { initialGit: session.machineEvidence.initial } : {}), ...(session.machineEvidence.final ? { finalGit: session.machineEvidence.final } : {}) } : undefined,
+					rexLink,
 					error: stopped ? stopMessage() : timedOut ? (error ?? timeoutMessage()) : interrupted || (forcedDrainAfterFinalSuccess && !forcedDrainAfterEmptyTerminal && !commandError) ? undefined : finalError,
 					finalOutput: (timedOut || stopped) && !finalOutput.trim() ? (stopped ? stopMessage() : error ?? timeoutMessage()) : finalOutput,
 					outputState: finalOutput.trim() ? "present" : "absent",
@@ -714,6 +719,8 @@ export function runChildSession(input: RunChildSessionInput): Promise<RunChildSe
 					return;
 				}
 				session = created;
+				rexLink = created.rexPaneLink;
+				if (rexLink) input.onRexPaneLink?.(rexLink);
 				const lostProvider = input.parentExtensionProvider;
 				if (lostProvider && created.modelId?.startsWith(`${lostProvider}/`) && created.claimedProvider !== lostProvider) {
 					const subject = input.launch.config.agent ? `Agent '${input.launch.config.agent}'` : "This subagent";

@@ -4,7 +4,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { describe, it } from "node:test";
 import type { ChildSessionLaunch } from "../../src/runs/shared/child-session.ts";
-import { serializeHerdrPiLaunch } from "../../src/runs/shared/herdr-placed-run.ts";
+import { serializePlacedPiLaunch } from "../../src/runs/shared/placed-run.ts";
 import { buildRunnerChildLaunch } from "../../src/runs/background/runner-child-launch.ts";
 import { closePlacedRunPanes, openPlacedRunPanes, paneConfirmedGone, type PlacedRunPaneRecord } from "../../src/runs/shared/placed-run-panes.ts";
 import { revivedChildLabel } from "../../src/runs/foreground/subagent-executor.ts";
@@ -26,12 +26,12 @@ describe("pane-placed children save and restore their own transcript", () => {
 		const dir = tempDir();
 		try {
 			const sessionFile = path.join(dir, "run-0", "session.jsonl");
-			const fresh = serializeHerdrPiLaunch(placed(rexLocal, sessionFile));
+			const fresh = serializePlacedPiLaunch(placed(rexLocal, sessionFile));
 			assert.deepEqual(fresh.args.slice(-2), ["--session", sessionFile], "a fresh child saves where the run records it");
 			assert.equal(fresh.sessionFile, sessionFile);
 			fs.mkdirSync(path.dirname(sessionFile), { recursive: true });
 			fs.writeFileSync(sessionFile, "{}\n");
-			const restored = serializeHerdrPiLaunch(placed(rexLocal, sessionFile, true));
+			const restored = serializePlacedPiLaunch(placed(rexLocal, sessionFile, true));
 			assert.deepEqual(restored.args.slice(-2), ["--session", sessionFile], "the child's own saved transcript is restored in the new pane");
 		} finally { fs.rmSync(dir, { recursive: true, force: true }); }
 	});
@@ -41,7 +41,7 @@ describe("pane-placed children save and restore their own transcript", () => {
 		try {
 			const forkFile = path.join(dir, "fork.jsonl");
 			fs.writeFileSync(forkFile, "{}\n");
-			assert.throws(() => serializeHerdrPiLaunch(placed(rexLocal, forkFile)), /^Error: A placed Pi child does not support forked context; use fresh context\.$/u);
+			assert.throws(() => serializePlacedPiLaunch(placed(rexLocal, forkFile)), /^Error: A placed Pi child does not support forked context; use fresh context\.$/u);
 		} finally { fs.rmSync(dir, { recursive: true, force: true }); }
 	});
 
@@ -51,9 +51,9 @@ describe("pane-placed children save and restore their own transcript", () => {
 			const sessionFile = path.join(dir, "session.jsonl");
 			fs.writeFileSync(sessionFile, "{}\n");
 			const build = (step: { restoresOwnSession?: boolean; context?: "fork" }, retryOfOwnSession?: boolean) => buildRunnerChildLaunch({ agent: "worker", task: "inspect", machine: rexLocal, cwd: rexLocal.cwd, sessionFile, tools: ["read"], inheritProjectContext: true, inheritGlobalContext: true, inheritSkills: false, ...step }, { cwd: "/repo", id: "run-own", flatIndex: 0 }, { sessionEnabled: true, watchdogStatus() {}, ...(retryOfOwnSession ? { retryOfOwnSession } : {}) }).session;
-			assert.deepEqual(serializeHerdrPiLaunch(build({ restoresOwnSession: true })).args.slice(-2), ["--session", sessionFile], "a resume reopens it");
-			assert.deepEqual(serializeHerdrPiLaunch(build({ context: "fork" }, true)).args.slice(-2), ["--session", sessionFile], "a retry resumes what its first attempt saved");
-			assert.throws(() => serializeHerdrPiLaunch(build({ context: "fork" })), /does not support forked context/u, "a fork's first launch does not");
+			assert.deepEqual(serializePlacedPiLaunch(build({ restoresOwnSession: true })).args.slice(-2), ["--session", sessionFile], "a resume reopens it");
+			assert.deepEqual(serializePlacedPiLaunch(build({ context: "fork" }, true)).args.slice(-2), ["--session", sessionFile], "a retry resumes what its first attempt saved");
+			assert.throws(() => serializePlacedPiLaunch(build({ context: "fork" })), /does not support forked context/u, "a fork's first launch does not");
 		} finally { fs.rmSync(dir, { recursive: true, force: true }); }
 	});
 
@@ -61,12 +61,12 @@ describe("pane-placed children save and restore their own transcript", () => {
 		const dir = tempDir();
 		try {
 			const sessionFile = path.join(dir, "session.jsonl");
-			const fresh = serializeHerdrPiLaunch(placed(rexSsh, sessionFile));
+			const fresh = serializePlacedPiLaunch(placed(rexSsh, sessionFile));
 			assert.equal(fresh.args.includes("--session"), false, "a remote pane cannot reach the local file");
 			assert.equal(fresh.sessionFile, undefined);
 			fs.writeFileSync(sessionFile, "{}\n");
-			assert.throws(() => serializeHerdrPiLaunch(placed(rexSsh, sessionFile)), /does not support fork, resume, or revival/u);
-			assert.throws(() => serializeHerdrPiLaunch(placed(rexSsh, sessionFile, true)), /does not support fork, resume, or revival/u, "a resume cannot reach a file on this machine either");
+			assert.throws(() => serializePlacedPiLaunch(placed(rexSsh, sessionFile)), /does not support fork, resume, or revival/u);
+			assert.throws(() => serializePlacedPiLaunch(placed(rexSsh, sessionFile, true)), /does not support fork, resume, or revival/u, "a resume cannot reach a file on this machine either");
 		} finally { fs.rmSync(dir, { recursive: true, force: true }); }
 	});
 });
@@ -146,21 +146,10 @@ describe("a revived child keeps its name", () => {
 });
 
 describe("confirming a pane is gone after a failed close", () => {
-	const recordFor = (provider: "herdr" | "herdr-core" | "rex"): PlacedRunPaneRecord => ({ file: "/x", identity: { runId: "r", machineId: "local", target: "local", session: null, workspaceId: "w", tabId: "t", paneId: "p1", terminalId: "term1", agentName: "pi-r", nativeSessionId: "n", cwd: "/repo", runtimeDir: "/rt" }, machine: { provider, id: "local" } as never, sourceRunId: "r", state: "ready" });
+	const recordFor = (provider: "rex"): PlacedRunPaneRecord => ({ file: "/x", identity: { runId: "r", machineId: "local", target: "local", session: null, workspaceId: "w", tabId: "t", paneId: "p1", terminalId: "term1", agentName: "pi-r", nativeSessionId: "n", cwd: "/repo", runtimeDir: "/rt" }, machine: { provider, id: "local" } as never, sourceRunId: "r", state: "ready" });
 	const host = (panes: () => Promise<unknown>) => ({ panes }) as unknown as PlacementPaneHost<PlacementSockets>;
 	const connection = {} as PlacementSockets;
 
-	it("Herdr: gone when the session snapshot no longer lists the agent", async () => {
-		assert.equal(await paneConfirmedGone(host(async () => ({ agents: [{ terminal_id: "other" }] })), connection, recordFor("herdr")), true);
-		assert.equal(await paneConfirmedGone(host(async () => ({ agents: [{ terminal_id: "term1" }] })), connection, recordFor("herdr")), false);
-	});
-
-	it("Herdr Core: gone when the terminal is not live or does not exist; a lost connection is not a confirmation", async () => {
-		assert.equal(await paneConfirmedGone(host(async () => ({ terminals: [{ address: "term1", state: "exited" }] })), connection, recordFor("herdr-core")), true);
-		assert.equal(await paneConfirmedGone(host(async () => ({ terminals: [{ address: "term1", state: "live" }] })), connection, recordFor("herdr-core")), false);
-		assert.equal(await paneConfirmedGone(host(async () => { throw Object.assign(new Error("terminal term1 not found"), { code: "not_found" }); }), connection, recordFor("herdr-core")), true);
-		assert.equal(await paneConfirmedGone(host(async () => { throw new Error("socket closed"); }), connection, recordFor("herdr-core")), false);
-	});
 
 	it("Rex: its own close already handles a gone block, so a later failure is never read as gone", async () => {
 		assert.equal(await paneConfirmedGone(host(async () => { throw new Error("block not found"); }), connection, recordFor("rex")), false);

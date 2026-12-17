@@ -25,7 +25,7 @@ import { resolvePackageSubpath } from "../background/runner-aliases.ts";
 import { PI_CODING_AGENT_PACKAGE, resolveHostPiPackageRoot } from "./pi-spawn.ts";
 import type { ChildRuntimeConfig } from "./child-runtime-config.ts";
 import { createRequiredChildExtensionIdentity, type RequiredChildExtensionSnapshot } from "../../shared/required-child-extensions.ts";
-import type { PlacementMachineReference, HerdrRemoteGitStatus } from "../../shared/types.ts";
+import type { PlacementMachineReference, PlacedRemoteGitStatus } from "../../shared/types.ts";
 
 export interface ChildSessionEvent {
 	type: string;
@@ -81,7 +81,7 @@ export interface ChildSessionLaunch {
 	storage: ChildSessionStorage;
 	/**
 	 * A file `storage` is this child's own saved session, restored by a resume or an abort-recovery retry.
-	 * Only then may a placed pane reopen an existing file; a fork's branched file is refused (serializeHerdrPiLaunch).
+	 * Only then may a placed pane reopen an existing file; a fork's branched file is refused (serializePlacedPiLaunch).
 	 */
 	restoresOwnSession?: boolean;
 	/** The launching session's file, recorded as the new child session's `parentSession` header like Pi's forks. */
@@ -151,7 +151,9 @@ export interface ChildSession {
 	/** Live provider/id of the selected model when Pi marks it virtual (`api === "pi-virtual"`); assistant messages then name the dispatched physical model. */
 	readonly virtualModelId?: string;
 	readonly contextWindow?: number;
-	readonly machineEvidence?: { provider: PlacementMachineReference["provider"]; machineId: string; initial?: HerdrRemoteGitStatus; final?: HerdrRemoteGitStatus };
+	readonly machineEvidence?: { provider: PlacementMachineReference["provider"]; machineId: string; initial?: PlacedRemoteGitStatus; final?: PlacedRemoteGitStatus };
+	/** Deep link to the child's Rex pane, when it runs in one. */
+	readonly rexPaneLink?: string;
 	/** Event-updated pane-native status; reading it performs no network work. */
 	readonly placementSnapshot?: unknown;
 	/** Set by the foreground host once the run detached; factory disposal leaves such children running. */
@@ -813,7 +815,7 @@ export function childSessionFactory(): ChildSessionFactory {
 
 function createLazyPlacementFactory(local: ChildSessionFactory): ChildSessionFactory {
 	let placed: ChildSessionFactory | undefined;
-	const factory = async () => placed ??= (await import("./herdr-placed-run.ts")).createPlacementAwareChildSessionFactory(local);
+	const factory = async () => placed ??= (await import("./placed-run.ts")).createPlacementAwareChildSessionFactory(local);
 	return {
 		async create(launch) { return launch.machine ? (await factory()).create(launch) : local.create(launch); },
 		async dispose() { await (placed ?? local).dispose(); },

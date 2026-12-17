@@ -8,6 +8,9 @@ import * as path from "node:path";
 const harnessInput = /^PI_SUBAGENTS_(TEMP_ROOT|TERMINAL_EVIDENCE_DIR|NATIVE_PI_ROOT|NATIVE_SDK|\w+_SMOKE(_\w+)?)$/;
 if (process.env.PI_SUBAGENTS_TEST_LOADER === undefined) {
 	for (const name of Object.keys(process.env)) if (name.startsWith("PI_") && !harnessInput.test(name)) delete process.env[name];
+	delete process.env.REX_SESSION;
+	delete process.env.REX_BLOCK;
+	delete process.env.REX_SERVER;
 }
 
 const configuredTempRoot = process.env.PI_SUBAGENTS_TEMP_ROOT?.trim();

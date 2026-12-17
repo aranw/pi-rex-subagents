@@ -130,13 +130,6 @@ const INSPECTOR: Family = {
 	properties: fields(["id", "index", "focus", "cwd"], { id: optionalString("Run id."), cwd }),
 };
 
-const PROJECT: Family = {
-	name: "subagent_project",
-	feature: "panes",
-	description: "Open an interactive Pi session for another folder in a terminal pane with a first message (open), or check (status) or close it.",
-	actions: opActions("project.", ["open", "status", "close"]),
-	properties: fields(["cwd", "message", "focus"], { message: optionalString("First message for the session.") }),
-};
 
 const SPAWN_BUDGET: Family = {
 	name: "subagent_spawn_budget",
@@ -161,7 +154,7 @@ const DISMISS: Family = {
 	call: ({ ids }, action) => ({ action, id: ids }),
 };
 
-const FAMILIES: readonly Family[] = [SCHEDULE, MISSION, LANE, WORKTREE, AGENT_EDIT, REFINE, WATCHDOG, INSPECTOR, PROJECT, SPAWN_BUDGET, CHILD_COMMAND, DISMISS];
+const FAMILIES: readonly Family[] = [SCHEDULE, MISSION, LANE, WORKTREE, AGENT_EDIT, REFINE, WATCHDOG, INSPECTOR, SPAWN_BUDGET, CHILD_COMMAND, DISMISS];
 
 function front(family: Family): Front {
 	const opValues = Object.keys(family.actions);

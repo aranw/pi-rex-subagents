@@ -36,6 +36,7 @@ interface AsyncRunStepSummary {
 	agent: string;
 	/** Human-readable display name for the child session, when derived at launch. */
 	sessionName?: string;
+	rexLink?: string;
 	context?: ContextMode;
 	label?: string;
 	description?: string;
@@ -113,6 +114,7 @@ export interface AsyncRunSummary {
 	steering?: SteeringStatus;
 	mode: SubagentRunMode;
 	context?: ContextSummary;
+	rexLink?: string;
 	cwd?: string;
 	sessionRoot?: string;
 	startedAt: number;
@@ -355,6 +357,7 @@ function statusToSummary(asyncDir: string, status: AsyncStatus & { cwd?: string 
 			childId: asyncStatusChildIdentity(step, index),
 			agent: step.agent,
 			...(step.sessionName ? { sessionName: step.sessionName } : {}),
+			...(step.rexLink ? { rexLink: step.rexLink } : {}),
 			...(step.context ? { context: step.context } : {}),
 			...(step.label ? { label: step.label } : {}),
 			...(step.description ? { description: step.description } : {}),
@@ -438,6 +441,7 @@ function statusToSummary(asyncDir: string, status: AsyncStatus & { cwd?: string 
 		steering: status.steering,
 		mode: status.mode,
 		...(summarizeContextModes(summarizedSteps.map((step) => step.context)) ? { context: summarizeContextModes(summarizedSteps.map((step) => step.context)) } : {}),
+		...(status.rexLink ? { rexLink: status.rexLink } : {}),
 		cwd: status.cwd,
 		...(status.sessionRoot ? { sessionRoot: status.sessionRoot } : {}),
 		startedAt: status.startedAt,

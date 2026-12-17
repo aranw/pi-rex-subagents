@@ -5,8 +5,8 @@ import * as path from "node:path";
 import { describe, it } from "node:test";
 import type { AssistantMessage } from "@earendil-works/pi-ai";
 import type { ChildSessionLaunch } from "../../src/runs/shared/child-session.ts";
-import { remoteShellCommand } from "../../src/runs/shared/herdr-connection.ts";
-import { createPlacementAwareChildSessionFactory, HerdrPiSession } from "../../src/runs/shared/herdr-placed-run.ts";
+import { remoteShellCommand } from "../../src/runs/shared/ssh-machine-access.ts";
+import { createPlacementAwareChildSessionFactory, PlacedPiSession } from "../../src/runs/shared/placed-run.ts";
 import { REX_BUNDLE_BIN } from "../../src/runs/shared/rex-machine.ts";
 import { closeOwnedRexPane, connectRex, REX_SSH_SESSION_LABEL } from "../../src/runs/shared/rex-pane-host.ts";
 import type { RexSshMachineReference } from "../../src/shared/types.ts";
@@ -32,7 +32,7 @@ describe("Rex SSH placement against a real Mac and a real Pi", { skip: !target ?
 		try {
 			const started = Date.now();
 			const child = await factory.create(launch);
-			assert.ok(child instanceof HerdrPiSession);
+			assert.ok(child instanceof PlacedPiSession);
 			const identity = child.identity, session = identity.workspaceId;
 			log(`bridge ready+configured in ${Date.now() - started}ms: session ${session}, window ${identity.tabId}, block ${identity.paneId}, tools ${JSON.stringify(child.requestedTools)}, model ${child.model}`);
 			const listed: { sessions: Array<{ session_id: string; label?: string }> } = JSON.parse(remoteRex(["ls", "--json"]).stdout);
@@ -57,9 +57,9 @@ describe("Rex SSH placement against a real Mac and a real Pi", { skip: !target ?
 			assert.equal(runtime.status, 1);
 			assert.equal(fs.existsSync(forwardDir), false);
 
-			// A finished (not aborted) child keeps its tab, like a Herdr pane; only the runtime directory goes.
+			// A finished (not aborted) child keeps its tab, in the parent Rex session; only the runtime directory goes.
 			const finished = await factory.create({ ...launch, runtime: { ...launch.runtime, runId: "rexsshsmoke2" } });
-			assert.ok(finished instanceof HerdrPiSession);
+			assert.ok(finished instanceof PlacedPiSession);
 			const kept = finished.identity;
 			assert.equal(kept.workspaceId, session);
 			await finished.dispose();

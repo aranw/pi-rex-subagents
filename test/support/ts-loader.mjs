@@ -22,8 +22,14 @@ function wrapText(text, width) {
   return lines;
 }
 
+const OSC8_PATTERN = /\\x1b\\]8;[^;]*;[^\\x07\\x1b]*(?:\\x07|\\x1b\\\\)/g;
+const SGR_PATTERN = /\\x1b\\[[0-9;]*m/g;
 export function visibleWidth(text) {
-  return String(text).length;
+  return [...String(text).replace(OSC8_PATTERN, "").replace(SGR_PATTERN, "")].length;
+}
+
+export function hyperlink(text, url) {
+  return "\\x1b]8;;" + url + "\\x1b\\\\" + text + "\\x1b]8;;\\x1b\\\\";
 }
 
 export class Text {

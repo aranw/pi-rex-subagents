@@ -1,6 +1,6 @@
 # Extension and integration APIs
 
-Public seams for other Pi extensions and host integrations: the in-process RPC, the structured delegation API, launch preflight, capability ceilings, the background-work provider contract, and the Herdr integration.
+Public seams for other Pi extensions and host integrations: the in-process RPC, the structured delegation API, launch preflight, capability ceilings, the background-work provider contract, and Rex pane placement.
 
 ## Trusted workflow resources
 
@@ -578,9 +578,9 @@ An `InspectorPlugin` supplies:
 - `owns(context)`: synchronously check whether the provider owns an inspector binding for this target.
 - Optional `status(context)` and `close(context)`: inspect or close that binding, returning the same result type. Closing an inspector must not stop the subagent.
 
-The existing dispatcher tries Herdr, then Ghostty, then tmux, then external providers in
+The existing dispatcher tries Ghostty, then tmux, then external providers in
 registration order. Names are case-sensitive; duplicate names and the built-in
-names `herdr`, `ghostty`, and `tmux` are rejected. A selected provider's failure is not
+names `ghostty` and `tmux` are rejected. A selected provider's failure is not
 retried through another provider. Status/close use the first provider whose
 `owns` returns true; unavailable lifecycle methods remain explicit errors.
 Providers own their pane bindings and must verify ownership before closing one.
@@ -598,67 +598,13 @@ to fill `result` handles the request.
 This is a trusted-code integration, not a sandbox. Registration does not change
 run resolution, child-safe restrictions, authority policy, or supervisor routing.
 
-### Herdr inspector plugin
-
-The bundled Herdr inspector plugin supports Herdr 0.7.5+. It opens a raw dashboard pane, not the child session and not a literal attach. It reads lifecycle, status, output, and mission artifacts; steer and stop continue through pi-subagents' existing control inbox. Use `focus` only with `inspector.open`; Herdr 0.7.5 cannot focus an arbitrary existing raw pane id.
-
 ### Ghostty inspector plugin
 
 Ghostty 1.3+ on macOS is the second bundled open-only plugin, using Ghostty's preview AppleScript API. It splits the focused terminal and launches the read-only inspector command; status and close are unavailable because it writes no binding. Ghostty Automation permission is required.
 
-## Herdr integration
+## Rex pane placement
 
-When Pi runs inside [Herdr](https://herdr.dev), pi-subagents automatically reports active async-run counts through Herdr pane metadata.
-
-- The bridge is enabled only when Herdr supplies `HERDR_ENV=1` and `HERDR_PANE_ID`; outside Herdr it registers no listeners or timers.
-- It restores current-session active runs after `/reload` or `/resume`, refreshes metadata while work is active, and clears it on completion or shutdown.
-- The bridge emits `herdr:busy` while async work remains and never raises `herdr:blocked`, because a child's attention request goes to the parent agent, not the user. Herdr's Pi integration does not consume `herdr:busy` yet, so the pane's dot follows the parent's own turn and the metadata label shows the active work.
-- The owning Pi session is the only publisher for its own pane metadata. When an active workflow has an explicit bounded `label`, the newest active label appears in the summary; overlapping completion restores the previous active label. Raw task and goal prompts never enter Herdr metadata. The compact `title-suffix` is always `⏳N`, where N is the number of active subagents, so it stays short in narrow sidebar rows. Attention adds `⚠`, and the suffix is cleared when active work reaches zero.
-
-To show the reported label in the expanded Agent sidebar, include `state_text` or `$summary` in its row layout:
-
-```toml
-[ui.sidebar.agents]
-rows = [
-  ["state_icon", "workspace", "tab"],
-  ["agent", "state_text"],
-]
-```
-
-### Project panes
-
-For substantial work in another codebase, Herdr 0.7.5+ can open a project-owned Pi pane rooted in that repository:
-
-```ts
-subagent_project({ op: "open", cwd: "/path/to/repo", message: "Own the auth refresh mission for this project." })
-subagent_project({ op: "status", cwd: "/path/to/repo" })
-subagent_project({ op: "close", cwd: "/path/to/repo" })
-```
-
-A project pane runs its own Pi session in the target directory, so subagents launched from that pane use that project's config, agents, skills, files, git state, and missions. The parent session keeps coordination authority, but it does not own or control the subagents inside the peer pane. Existing headless runs are not moved into the pane. Pane bindings live under `<projectRoot>/.pi/subagents/project-panes/herdr.json` and are only a local pointer to the Herdr pane.
-
-Other Pi extensions should use the versioned public TypeScript surface instead of invoking the model-facing tool or importing inspector internals:
-
-```ts
-import {
-  PROJECT_PANES_API_VERSION,
-  openProjectPane,
-  getProjectPaneStatus,
-  focusProjectPane,
-  closeProjectPane,
-} from "pi-subagents/project-panes";
-
-const opened = await openProjectPane({ cwd: "/path/to/repo", focus: false });
-const status = await getProjectPaneStatus({ cwd: "/path/to/repo" });
-const focused = await focusProjectPane({ cwd: "/path/to/repo" });
-const closed = await closeProjectPane({ cwd: "/path/to/repo", requireIdle: true });
-```
-
-The API returns discriminated structured results with canonical project root, binding path, pane identity, bounded Herdr runtime fields, stable error codes, and `PROJECT_PANES_API_VERSION: 1`.
-
-- Close fails closed unless the saved pane id is still verified for that project and Herdr explicitly reports `agent_status: "idle"`. `requireIdle` is retained for callers that already pass it, but it cannot weaken that rule.
-- Focus uses the saved pane id, asks Herdr for its `tab_id` or `workspace_id`, and then calls the matching Herdr focus command.
-- The API reports `trust: "human-verification-required"`. It never bypasses or claims to attest Pi's project-trust prompt.
+When Pi runs inside Rex, compatible native Pi subagents launch in new background tabs in the parent's Rex session by default, with the same parent UI as other children. Every row that names a placed agent is also an OSC 8 link to `rex://session/<session id>?window_id=<window id>&block_id=<block id>`; control-clicking the name in Rex opens that pane. Explicit `machine: "local"` and user-settings Rex hosts (`subagents.machines.<name>.rex.ssh`) use the same pane bridge. The bridge requires native Pi children and keeps the existing limits: fresh context only, no local extension paths, process environment, nested delegation, permission rules, tool budgets, `outputSchema`, or Fast; `excludeTools` is supported. See [agents.md](agents.md#machine-placement-rex-panes).
 
 ## Host session lifetime and completion wakes
 

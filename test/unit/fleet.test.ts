@@ -19,8 +19,6 @@ import { FLEET_STATUS_WIDGET_KEY } from "../../src/tui/fleet-status.ts";
 import { setMainThinkingLevelSource } from "../../src/tui/running-tone.ts";
 import { registerLivePromptAudit, rewritePromptWithGuidance } from "../../src/runs/foreground/prompt-audit.ts";
 import { getArtifactPaths, getArtifactsDir, getProjectArtifactsDir } from "../../src/shared/artifacts.ts";
-import type { HerdrClient } from "../../src/inspectors/herdr/client.ts";
-import { createHerdrInspectorPlugin } from "../../src/inspectors/herdr/plugin.ts";
 import type { ForegroundResumeRun, SubagentState } from "../../src/shared/types.ts";
 import { fauxAssistantMessage } from "@earendil-works/pi-ai/providers/faux";
 import { createAssistantMessageEventStream } from "@earendil-works/pi-ai";
@@ -260,7 +258,7 @@ describe("native subagent fleet", () => {
 			assert.match(initial, /No dependency blockers found/);
 			assert.match(initial, /Report path: \/outside\/trusted\/roots\/report\.md/);
 			assert.match(initial, /Transcript path: \/outside\/trusted\/roots\/transcript\.jsonl/);
-			assert.doesNotMatch(initial, /Herdr ·|steer ·|stop ·/);
+			assert.doesNotMatch(initial, /steer ·|stop ·/);
 			component.handleInput("H");
 			assert.match(component.render(120).join("\n"), /display-only and have no inspector controls/);
 			component.handleInput("s");
@@ -970,7 +968,7 @@ describe("native subagent fleet", () => {
 				component.handleInput("j");
 				assert.match(selectedLine(), /newer/, "default j should not move when selectDown is overridden");
 				component.handleInput("\r");
-				assert.match(selectedLine(), /older/, "custom Enter binding should move instead of opening Herdr");
+				assert.match(selectedLine(), /older/, "custom Enter binding should move instead of opening the inspector");
 				assert.equal(inspectCalls, 0);
 				component.handleInput("p");
 				assert.match(selectedLine(), /newer/);
@@ -1955,15 +1953,7 @@ describe("native subagent fleet", () => {
 				startedAt: 100,
 				updatedAt: 200,
 			});
-			const calls: string[][] = [];
-			const client: HerdrClient = {
-				run: async <T>(args: string[]) => {
-					calls.push(args);
-					if (args[0] === "--version") return { ok: true, data: "herdr 0.7.5" as T };
-					if (args[0] === "pane" && args[1] === "split") return { ok: true, data: { pane: { pane_id: "w1:p9" } } as T };
-					return { ok: true, data: {} as T };
-				},
-			};
+			const calls: unknown[] = [];
 			const ctx = {
 				hasUI: true,
 				ui: {
@@ -1972,9 +1962,9 @@ describe("native subagent fleet", () => {
 						const component = factory({ terminal: { rows: 32, columns: 100 }, requestRender() {} }, theme, undefined, () => {});
 						try {
 							component.render(100);
-							registerInspector(owner, { ...createHerdrInspectorPlugin({ client }), name: "test-host", available: () => true });
+							registerInspector(owner, { name: "test-host", available: () => true, owns: () => true, open: async (request: unknown) => { calls.push(request); return { content: [{ type: "text", text: "opened" }], details: { mode: "management", results: [] } }; } });
 							component.handleInput("H");
-							for (let attempt = 0; attempt < 500 && !calls.some((args) => args[0] === "pane" && args[1] === "split"); attempt++) {
+							for (let attempt = 0; attempt < 500 && calls.length === 0; attempt++) {
 								await new Promise((resolve) => setImmediate(resolve));
 							}
 						} finally {
@@ -1985,9 +1975,7 @@ describe("native subagent fleet", () => {
 			};
 
 			await openSubagentFleet(ctx as never, state, { asyncDirRoot: root, resultsDir: path.join(root, "results"), refreshMs: 60_000, inspectorPlugins: () => getInspectorPlugins(owner), inspectorEnv: {} });
-			const split = calls.find((args) => args[0] === "pane" && args[1] === "split");
-			assert.ok(split, `no pane split call: ${JSON.stringify(calls)}`);
-			assert.deepEqual(split.slice(-1), ["--focus"]);
+			assert.equal(calls.length, 1, `inspector was not opened: ${JSON.stringify(calls)}`);
 		} finally {
 			fs.rmSync(root, { recursive: true, force: true });
 		}
@@ -2124,7 +2112,7 @@ describe("native subagent fleet", () => {
 	it("opens the selected async child in an inspector", async () => {
 		const root = fs.mkdtempSync(path.join(os.tmpdir(), "pi-fleet-inspector-"));
 		try {
-			const asyncDir = writeAsyncRun(root, { id: "async-herdr" });
+			const asyncDir = writeAsyncRun(root, { id: "async-inspector" });
 			const calls: Array<{ runId: string; asyncDir: string; index?: number }> = [];
 			const component = new SubagentFleetComponent(
 				{ terminal: { rows: 28, columns: 100 }, requestRender() {} } as never,
@@ -2145,12 +2133,12 @@ describe("native subagent fleet", () => {
 			try {
 				component.handleInput("\r");
 				await new Promise((resolve) => setImmediate(resolve));
-				assert.deepEqual(calls, [{ runId: "async-herdr", asyncDir, index: 0 }]);
+				assert.deepEqual(calls, [{ runId: "async-inspector", asyncDir, index: 0 }]);
 				component.handleInput("H");
 				await new Promise((resolve) => setImmediate(resolve));
 				assert.deepEqual(calls, [
-					{ runId: "async-herdr", asyncDir, index: 0 },
-					{ runId: "async-herdr", asyncDir, index: 0 },
+					{ runId: "async-inspector", asyncDir, index: 0 },
+					{ runId: "async-inspector", asyncDir, index: 0 },
 				]);
 				assert.ok(component.render(100).some((line) => line.includes("Inspector opened.")));
 			} finally {

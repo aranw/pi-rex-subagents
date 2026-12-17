@@ -289,6 +289,7 @@ interface StructuredDelegationProgressState {
 	activityState?: AgentProgress["activityState"];
 	progressText?: string;
 	progressUpdatedAt?: number;
+	rexLink?: string;
 	model?: string;
 	toolCount: number;
 	tokens: number;
@@ -305,6 +306,7 @@ function captureStructuredDelegationProgressState(progress: AgentProgress, resul
 		activityState: progress.activityState,
 		progressText: progress.progressText,
 		progressUpdatedAt: progress.progressUpdatedAt,
+		rexLink: progress.rexLink,
 		model: progress.model ?? result.model,
 		toolCount: progress.toolCount,
 		tokens: progress.tokens,
@@ -324,6 +326,7 @@ function structuredDelegationProgressChanged(
 		|| previous.activityState !== progress.activityState
 		|| previous.progressText !== progress.progressText
 		|| previous.progressUpdatedAt !== progress.progressUpdatedAt
+		|| previous.rexLink !== progress.rexLink
 		|| previous.model !== (progress.model ?? result.model)
 		|| previous.toolCount !== progress.toolCount
 		|| previous.tokens !== progress.tokens
@@ -1496,6 +1499,11 @@ async function runSingleAttempt(
 					return;
 				}
 				session = created;
+				if (created.rexPaneLink) {
+					progress.rexLink = created.rexPaneLink;
+					result.rexLink = created.rexPaneLink;
+					fireUpdate();
+				}
 				const steer = created.steer.bind(created);
 				const followUp = created.followUp.bind(created);
 				created.steer = async (text) => {

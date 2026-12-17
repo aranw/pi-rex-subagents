@@ -193,6 +193,7 @@ export function createAsyncJobTracker(pi: Pick<ExtensionAPI, "events">, state: S
 			steering: run.steering,
 			mode: run.mode,
 			context: run.context,
+			...(run.rexLink ? { rexLink: run.rexLink } : {}),
 			cwd: run.cwd,
 			sessionRoot: run.sessionRoot,
 			agents: visibleSteps.map((step) => step.agent),

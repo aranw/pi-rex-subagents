@@ -7,7 +7,7 @@ function isBareExecutable(value: string): boolean {
 	return /^[\w./@:-]+$/.test(value);
 }
 
-// Windows does not imply PowerShell: a Herdr pane may run Git Bash or another POSIX shell, which cannot parse the call operator.
+// Windows does not imply PowerShell: a terminal pane may run Git Bash or another POSIX shell, which cannot parse the call operator.
 export type ShellFlavor = "auto" | "posix";
 
 export function shellFlavorFor(platform: NodeJS.Platform, shell: string | undefined): ShellFlavor {

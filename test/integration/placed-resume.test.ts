@@ -25,7 +25,7 @@ case "$1 $2" in
 esac
 exit 1
 `;
-const ENV_NAMES = ["REX_BIN_DIR", "REX_SESSION", "REX_SERVER", "REX_BLOCK", "FAKE_REX_DIR", "HERDR_ENV", "HERDR_PANE_ID", "HC_TERMINAL_ID", "HC_TERMINAL_SOCKET"] as const;
+const ENV_NAMES = ["REX_BIN_DIR", "REX_SESSION", "REX_SERVER", "REX_BLOCK", "FAKE_REX_DIR"] as const;
 
 describe("resuming a pane-placed child", { skip: !available ? "pi packages not available" : process.platform === "win32" ? "Rex placement is POSIX-only" : undefined }, () => {
 	installAsyncExecutionHooks();

@@ -210,20 +210,9 @@ describe("Claude Code adapter", () => {
 		assert.deepEqual(readWorkflowReceipt(root, "source").entries.claude?.externalAdapter?.safety, runner.safety);
 	});
 
-	it("names no launch command for a run on a Herdr saved machine, which runs the remote adapter binary", async () => {
-		const machine = { provider: "herdr" as const, id: "mini", target: "mini", cwd: "/srv/repo" };
+	it("names the launch command in external adapter safetySource", () => {
 		const runner = { type: "external-cli" as const, adapter: "claude-code-writer" as const, command: "/opt/wrappers/claude-verify" };
-		assert.deepEqual(resolveExternalCliRunnerStatus({ ...runner, machine }).safetySource, { measured: false });
-
-		const root = tempDir();
-		const asyncDir = path.join(root, "async");
-		fs.mkdirSync(asyncDir);
-		// A stop requested before the runner starts ends the run before the placed launch, so no ssh runs.
-		requestAsyncStop(asyncDir);
-		await runSubagent({ id: "placed", steps: [{ agent: "writer", task: "write", runner, machine }], resultPath: path.join(root, "result.json"), cwd: root, asyncDir, sessionId: "session-placed", artifactConfig: { enabled: false }, share: false, placeholder: "{previous}" }, createFakeChildSessions(() => root).factory);
-		const status = JSON.parse(fs.readFileSync(path.join(asyncDir, "status.json"), "utf-8"));
-		assert.equal(status.steps[0].status, "stopped");
-		assert.deepEqual(status.steps[0].runner.safetySource, { measured: false });
+		assert.deepEqual(resolveExternalCliRunnerStatus(runner).safetySource, { measured: false, command: "/opt/wrappers/claude-verify" });
 	});
 
 	it("discovers the built-in profile without probing Claude Code", () => {

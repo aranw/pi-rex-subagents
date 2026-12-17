@@ -82,7 +82,7 @@ A local Pi child whose selected model is a virtual model (`pi.registerVirtualMod
 
 Every session declares nine tools, plus `contact_supervisor` (a session that starts with codemode declares two of them; see below): `subagent` starts children, and `subagent_agents`, `subagent_status`, `subagent_steer`, `subagent_resume`, `subagent_stop`, `subagent_wait`, `subagent_reply` and `subagent_workflow` manage them. The [tool reference](tool-reference.md) lists their fields. Each tool declares every field it takes, with a fixed description, so its declaration is the same on every model and never changes during a session, except the last sentence of `subagent_wait`'s description in a session that started with codemode (see below). Parent and child sessions declare the same definitions. With `workflow-scripts` [disabled](#disabledfeatures), `subagent_workflow` is not registered. The tools are declared from the start, with no `subagents_enable` loader, so on models where 0.90 declared only that loader until the session delegated (those that take a new tool mid-conversation, such as Claude through GitHub Copilot) a session that never delegates now sends about 2,200 more tokens per request: on Claude Opus, 2,788 instead of 608.
 
-The rarely used features have tools of their own that are not declared up front: `subagent_schedule`, `subagent_mission`, `subagent_lane`, `subagent_worktree`, `subagent_agent_edit`, `subagent_refine`, `subagent_watchdog`, `subagent_inspector`, `subagent_project`, `subagent_spawn_budget`, `subagent_child_command` and `subagent_dismiss`. When a parent session starts, pi-subagents adds Pi's `tool_search` to its active tools if Pi registered `tool_search` and at least one of these tools is registered. `tool_search` adds about 267 tokens per request. `subagent_agents`' description ends with one sentence that names these features and says to find their tools with `tool_search`. The model searches by what it wants to do, for example "schedule", and Pi loads the tools that match. One search loads up to eight of these tools at once: about 2,800 tokens on Claude (about 1,100 on GPT), once per session, read from the prompt cache afterwards. A tool whose feature is turned off is not registered; see [`disabledFeatures`](#disabledfeatures) and [`scheduledRuns`](#scheduledruns). Children get none of these tools.
+The rarely used features have tools of their own that are not declared up front: `subagent_schedule`, `subagent_mission`, `subagent_lane`, `subagent_worktree`, `subagent_agent_edit`, `subagent_refine`, `subagent_watchdog`, `subagent_inspector`, `subagent_spawn_budget`, `subagent_child_command` and `subagent_dismiss`. When a parent session starts, pi-subagents adds Pi's `tool_search` to its active tools if Pi registered `tool_search` and at least one of these tools is registered. `tool_search` adds about 267 tokens per request. `subagent_agents`' description ends with one sentence that names these features and says to find their tools with `tool_search`. The model searches by what it wants to do, for example "schedule", and Pi loads the tools that match. One search loads up to eight of these tools at once: about 2,800 tokens on Claude (about 1,100 on GPT), once per session, read from the prompt cache afterwards. A tool whose feature is turned off is not registered; see [`disabledFeatures`](#disabledfeatures) and [`scheduledRuns`](#scheduledruns). Children get none of these tools.
 
 Pi registers its built-in tool search by default; `--no-extensions`, or a `-builtin:tool-search` entry in Pi's settings, leaves it out. Then nothing could load these tools, so pi-subagents declares all of them when the session starts instead. They work like the nine tools and cost about 4,100 more tokens per request on Claude, read from the prompt cache after the first. To keep them off the request until they are needed, load the built-in with `-e builtin:tool-search` or remove that settings entry.
 
@@ -120,7 +120,7 @@ Removes feature groups you do not use. A listed feature's tools are not register
 |---|---|---|
 | `agent-management` | `subagent_agent_edit`, `subagent_refine` | |
 | `watchdog` | `subagent_watchdog` | |
-| `panes` | `subagent_inspector`, `subagent_project` | |
+| `panes` | `subagent_inspector` | |
 | `missions` | `subagent_mission` | `mission` and `missionId` in `options`; `missionId` on `subagent_schedule` |
 | `lane-management` | `subagent_lane`, `subagent_worktree` | |
 | `spawn-budget-grants` | `subagent_spawn_budget` | |
@@ -735,15 +735,14 @@ Automatic missions are enabled by default for ordinary launches with a task. Use
     "scheduleCreate": "auto",
     "stopRun": "auto",
     "steerRun": "auto",
-    "inspectorOpen": "auto",
-    "projectOpen": "confirm"
+    "inspectorOpen": "auto"
   }
 }
 ```
 
 Each fixed action resolves to `"auto"`, `"confirm"`, or `"forbid"`. This is intentionally a small action map, not a generic policy language. Confirm-required control actions fail closed without an interactive UI.
 
-`inspectorOpen` and `projectOpen` cover `subagent_inspector` with `op: "open"` and `subagent_project` with `op: "open"`, which launch an external inspector host or a Herdr project pane. Opening an inspector only reaches a plugin that reports itself available, so it defaults to `"auto"`; opening a project pane runs `herdr` (or `HERDR_BIN`) with no such check and opens a pane that hosts its own Pi session, so it defaults to `"confirm"`. Set `"projectOpen": "auto"` to restore the previous unprompted behavior. The policy applies to the tool calls; opening an inspector from the fleet TUI is already an explicit operator keypress and is unaffected.
+`inspectorOpen` covers `subagent_inspector` with `op: "open"`, which launches an external inspector host. Opening an inspector only reaches a plugin that reports itself available, so it defaults to `"auto"`. The policy applies to the tool calls; opening an inspector from the fleet TUI is already an explicit operator keypress and is unaffected.
 
 ## `artifactDir`
 

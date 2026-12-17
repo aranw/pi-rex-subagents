@@ -77,7 +77,7 @@ These go in `subagent`'s `options`. A key turned off by [`disabledFeatures`](con
 | `globalConcurrencyLimit` | integer ≥ 1 | config | Only with `tasks`, while workflow scripts are on: how many of the children run at once. |
 | `includeProgress` | boolean | `false` | Include full progress in the result. |
 | `lane` | object | - | Lane metadata for the run; see [workflows](workflows.md). |
-| `machine` | string | - | Run the child on a Herdr saved machine, a Rex host, a Herdr Core machine, or `"local"` (the terminal this Pi runs in); see [agents.md](agents.md#running-a-pi-child-on-this-machine-rex-herdr-or-herdr-core). |
+| `machine` | string | - | Run the child in a Rex pane on a Rex host named in user settings, or `"local"` for a new Rex tab in this Pi's session. Inside Rex, compatible native Pi launches use Rex panes automatically. See [agents.md](agents.md#machine-placement-rex-panes). |
 | `maxOutput` | object | none | Final output limits `{ bytes?, lines? }`. Child output has no default cap; use `outputMode: "file-only"` for large output. |
 | `mission` | object/false | auto-create | The enclosing mission: `{ title \| summary, objective?, goal?, budget?, labels? }` with exactly one non-empty `title` or `summary`. `false`: no mission. |
 | `missionId` | string | - | Attach the run to an existing mission. |
@@ -320,7 +320,6 @@ They belong to the namespace `subagents`. Only the parent session gets them, and
 | [`subagent_refine`](#subagent_refine) | `refine`, `show`, `rollback` | `agent-management` |
 | [`subagent_watchdog`](#subagent_watchdog) | `status`, `check`, `configure`, `recommend-model` | `watchdog` |
 | [`subagent_inspector`](#subagent_inspector) | `open`, `command`, `status`, `close` | `panes` |
-| [`subagent_project`](#subagent_project) | `open`, `status`, `close` | `panes` |
 | [`subagent_spawn_budget`](#subagent_spawn_budget) | one action: grant more spawns | `spawn-budget-grants` |
 | [`subagent_child_command`](#subagent_child_command) | `status`, `yield`, `cancel` | always registered |
 | [`subagent_dismiss`](#subagent_dismiss) | one action: dismiss | always registered |
@@ -385,10 +384,6 @@ Checks and configures the watchdog reviewer. Fields: `model` (`"recommended"` or
 
 Opens an inspector pane for a background run. Fields: `id`, `index`, `focus`, `cwd`. `command` returns a standalone command without contacting a host; `open` picks an available inspector plugin; `status` and `close` use the plugin that owns the pane. Closing an inspector never stops the run. See [extension-api.md](extension-api.md).
 
-### `subagent_project`
-
-Opens a Herdr project pane: a peer Pi session in another project. Fields: `cwd`, `message`, `focus`. See [Herdr project panes](#herdr-project-panes).
-
 ### `subagent_spawn_budget`
 
 Raises this session's spawn budget. Field: `additional`. Only the root interactive parent can call it, the user confirms it, and total grants cannot pass the configured cap. See [`maxSubagentSpawnsPerSession`](configuration.md#maxsubagentspawnspersession).
@@ -399,7 +394,7 @@ Controls a long command in a child's `bash`. Fields: `id`, `index`, `toolCallId`
 
 ### `subagent_dismiss`
 
-Field: `ids`. Closes the pane a finished pane-placed child left open (the run stays resumable), or clears a recovered workflow.
+Field: `ids`. Closes the Rex pane a finished pane-placed child left open (the run stays resumable), or clears a recovered workflow.
 
 ## Workflow scripts
 
@@ -696,20 +691,6 @@ For `attested` or stricter levels, the child prompt includes a standardized acce
 The parser canonicalizes known enum synonyms, snake_case report keys and wrappers, underscore fence tags, unambiguous scalar arrays, string booleans, and criterion-id separators. Unknown or ambiguous keys and enum values fail with field-level diagnostics. Explicit empty `changedFiles` and `testsAddedOrUpdated` arrays are recorded as not applicable; missing fields and empty required command or validation evidence still fail.
 
 Acceptance fences are removed from normal output artifacts, while the raw child transcript remains intact and per-child metadata stores the complete acceptance ledger and parsed report. Explicit failed gates fail the run. Inferred gates remain observable without failing the run.
-
-## Herdr project panes
-
-Herdr project panes are peer Pi sessions opened by this Pi session with `subagent_project`:
-
-```ts
-subagent_project({ op: "open", cwd: "/path/to/repo", message: "Start in this project." })
-subagent_project({ op: "status", cwd: "/path/to/repo" })
-subagent_project({ op: "close", cwd: "/path/to/repo" })
-```
-
-The saved pane binding is pane-level only. The parent can refresh status, focus the saved pane when Herdr reports a tab or workspace id, or close it after Herdr verifies ownership and `agent_status: "idle"`. It cannot inspect, steer, or stop subagents inside that peer session. Stale or opaque Herdr metadata stays unknown and fails closed.
-
-Inline status counts active current-session work and Herdr project panes. Use Herdr itself or the project-pane API to focus or close project panes.
 
 ## Orca progress tabs (experimental observer)
 

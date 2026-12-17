@@ -711,10 +711,10 @@ function runnerListBadge(agent: AgentConfig, providerNames: Set<string> | undefi
 		const placed = agent.machine ? `${agent.runner.command} @ ${agent.machine}` : agent.runner.command;
 		const availability = externalCliAvailability?.get(externalCliAvailabilityKey(agent.runner.command, agent.machine));
 		if (!availability) return `external-cli:${placed}`;
-		if (agent.machine) return `external-cli:${placed} saved Herdr placement; transport ${availability.available ? "✓" : "missing"}; machine not preflighted`;
+		if (agent.machine) return `external-cli:${placed} machine placement; transport ${availability.available ? "✓" : "missing"}; machine not preflighted`;
 		return `external-cli:${placed} ${availability.available ? "✓" : "missing"}`;
 	}
-	if (agent.machine) return `machine: ${agent.machine} (saved Herdr placement)`;
+	if (agent.machine) return `machine: ${agent.machine} (machine placement)`;
 	return undefined;
 }
 
@@ -753,7 +753,7 @@ function formatAgentCapabilitiesLine(agent: AgentConfig, providerNames: Set<stri
 		if (unavailableModels.has(agent)) model = `${model} ${UNAVAILABLE_MODEL_MARKER}`;
 	}
 	const thinking = agent.thinking === false ? "off" : agent.thinking ?? "default";
-	const machine = agent.machine ? `; Machine: ${agent.machine} (saved Herdr placement)` : "";
+	const machine = agent.machine ? `; Machine: ${agent.machine} (machine placement)` : "";
 	const acceptance = formatAcceptanceSummary(agent);
 	return `- ${agent.name} (${agentListMetadata(agent, providerNames, externalCliAvailability)}): Description: ${previewDisplayText(agent.description, 240)}; Tools: ${tools}; Model: ${model}; Thinking: ${thinking}${machine}${acceptance ? `; ${acceptance}` : ""}`;
 }
